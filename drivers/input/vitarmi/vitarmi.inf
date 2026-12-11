@@ -1,0 +1,68 @@
+;
+; vitarmi.inf - Synaptics RMI4 touch screen (Anbernic RG Vita Pro)
+;
+; Target: Windows on ARM64. Binds ACPI\RKCP0A12 and reads F12 reports
+; over I2C. VHF publishes the Windows touchscreen HID collection.
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = HIDClass
+ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = vitarmi.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+vitarmi.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...16299
+
+[Standard.NTARM64.10.0...16299]
+%VITARMI.DeviceDesc% = VITARMI_Inst,ACPI\RKCP0A12
+
+[VITARMI_Inst.NT]
+CopyFiles = VITARMI_CopyFiles
+
+[VITARMI_CopyFiles]
+vitarmi.sys
+
+[VITARMI_Inst.NT.HW]
+AddReg = VITARMI_Inst.NT.HW.AddReg
+
+[VITARMI_Inst.NT.HW.AddReg]
+; vhf.sys under this driver, as the VHF documentation requires.
+HKR,,"LowerFilters",0x00010000,"vhf"
+
+[VITARMI_Inst.NT.Services]
+AddService = vitarmi,0x00000002,VITARMI_Service
+
+[VITARMI_Service]
+DisplayName   = %VITARMI.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\vitarmi.sys
+
+[VITARMI_Inst.NT.Wdf]
+KmdfService = vitarmi, VITARMI_wdfsect
+
+[VITARMI_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+ProviderName       = "woa-rk3576"
+DiskName           = "VITARMI Touch Screen Installation Disk"
+VITARMI.DeviceDesc  = "Synaptics RMI4 Touch Screen Controller"
+VITARMI.SvcDesc     = "Synaptics RMI4 Touch Screen Driver"
