@@ -78,6 +78,11 @@ typedef struct {
 #define ES8388_W_IF_OUT2    0x02
 // Written only for a differential input.
 #define ES8388_W_IF_DIFF    0x04
+#define ES8388_W_IF_CAPTURE_ALC 0x08
+// Val is replaced by the headphone level (Es8388HeadphoneLevel).
+#define ES8388_W_HP_LEVEL    0x10
+
+static UCHAR Es8388HeadphoneLevel(_In_ PES8323_CONTEXT Device);
 
 //
 // User Guide 10.1, in its order, with these differences:
@@ -108,6 +113,11 @@ static const ES8388_WRITE Es8388SaiStartUp[] = {
 	{ 0x0D, 0x02, 0 },  // ADC Control 5: single speed, MCLK = 256 fs
 	{ 0x10, 0x00, 0 },  // ADC Control 8: left ADC 0 dB
 	{ 0x11, 0x00, 0 },  // ADC Control 9: right ADC 0 dB
+	// Android headset tuning. Set limits and timing before enabling stereo ALC.
+	{ ES8323_ADCCONTROL11, 0x50, 0, ES8388_W_IF_CAPTURE_ALC },
+	{ ES8323_ADCCONTROL12, 0x32, 0, ES8388_W_IF_CAPTURE_ALC },
+	{ ES8323_ADCCONTROL14, 0x41, 0, ES8388_W_IF_CAPTURE_ALC },
+	{ ES8323_ADCCONTROL10, 0xF8, 0, ES8388_W_IF_CAPTURE_ALC },
 	{ 0x17, 0x00, 0 },  // DAC Control 1: 24-bit, I2S
 	{ 0x18, 0x02, 0 },  // DAC Control 2: single speed, MCLK = 256 fs
 	{ 0x1A, 0x00, 0 },  // DAC Control 4: left DAC 0 dB
@@ -117,8 +127,8 @@ static const ES8388_WRITE Es8388SaiStartUp[] = {
 	{ 0x28, 0x38, 0 },  // DAC Control 18 (default)
 	{ 0x29, 0x38, 0 },  // DAC Control 19 (default)
 	{ 0x2A, 0xB8, 0 },  // DAC Control 20: right DAC to right mixer
-	{ 0x2E, 0x1E, 0 },  // DAC Control 24: LOUT1 0 dB
-	{ 0x2F, 0x1E, 0 },  // DAC Control 25: ROUT1 0 dB
+	{ 0x2E, 0x1E, 0, ES8388_W_HP_LEVEL },  // DAC Control 24: LOUT1 0 dB
+	{ 0x2F, 0x1E, 0, ES8388_W_HP_LEVEL },  // DAC Control 25: ROUT1 0 dB
 	{ 0x30, 0x1E, 0, ES8388_W_IF_OUT2 },  // DAC Control 26: LOUT2 0 dB
 	{ 0x31, 0x1E, 0, ES8388_W_IF_OUT2 },  // DAC Control 27: ROUT2 0 dB
 	{ 0x02, 0x00, 10 }, // Chip Power: DEM and STM up
@@ -187,8 +197,15 @@ static NTSTATUS Es8388SaiWriteTable(
 		if ((table[i].Flags & ES8388_W_IF_DIFF) && !Es8388SaiInputIsDiff(pDevice->InputSelect)) {
 			continue;
 		}
+		if ((table[i].Flags & ES8388_W_IF_CAPTURE_ALC) && !pDevice->CaptureAlc) {
+			continue;
+		}
 		if (table[i].Flags & ES8388_W_ROUTED) {
 			val = Es8388SaiRouteValue(pDevice, table[i].Reg, val);
+		}
+		if (table[i].Flags & ES8388_W_HP_LEVEL) {
+			val = Es8388HeadphoneLevel(pDevice);
+			pDevice->HeadphoneLevel = val;
 		}
 
 		NTSTATUS status = es8323_reg_write(pDevice, table[i].Reg, val);
@@ -369,9 +386,295 @@ VOID Es8388SaiSelectRoute(_In_ PES8323_CONTEXT pDevice) {
 	if (Es8388SaiInputValid(v)) {
 		pDevice->InputSelect = v;
 	}
+	pDevice->CaptureAlc = pDevice->InputSelect == ES8388_INPUT_DIFF1 &&
+		Es8388SaiRegDword(key, L"CaptureAlc", 1) != 0;
 	if (key) {
 		WdfRegistryClose(key);
 	}
+}
+
+// AW87391 tuning used by the Vita Pro's ROCKNIX board driver.
+static NTSTATUS Es8388SpeakerWrite(WDFIOTARGET Target, UCHAR Register, UCHAR Value)
+{
+	UCHAR bytes[] = {Register, Value};
+	WDF_REQUEST_SEND_OPTIONS options;
+	WDF_MEMORY_DESCRIPTOR data;
+	ULONG_PTR written = 0;
+	WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&data, bytes, sizeof(bytes));
+	WDF_REQUEST_SEND_OPTIONS_INIT(&options, WDF_REQUEST_SEND_OPTION_TIMEOUT);
+	WDF_REQUEST_SEND_OPTIONS_SET_TIMEOUT(&options, WDF_REL_TIMEOUT_IN_MS(100));
+	NTSTATUS status = WdfIoTargetSendWriteSynchronously(Target, NULL, &data, NULL, &options, &written);
+	return NT_SUCCESS(status) && written != sizeof(bytes) ? STATUS_DEVICE_PROTOCOL_ERROR : status;
+}
+
+VOID Es8388CloseSpeakers(_In_ PES8323_CONTEXT Device)
+{
+	Device->SpeakersReady = FALSE;
+	Device->SpeakersOn = FALSE;
+	for (ULONG channel = 0; channel < ARRAYSIZE(Device->SpeakerTarget); ++channel) {
+		WDFIOTARGET target = Device->SpeakerTarget[channel];
+		if (target != NULL) {
+			WdfIoTargetClose(target);
+			WdfObjectDelete(target);
+			Device->SpeakerTarget[channel] = NULL;
+		}
+	}
+}
+
+VOID Es8388OpenSpeakers(_In_ PES8323_CONTEXT Device)
+{
+	for (ULONG channel = 0; channel < ARRAYSIZE(Device->SpeakerTarget); ++channel) {
+		WDF_IO_TARGET_OPEN_PARAMS open;
+		WDF_OBJECT_ATTRIBUTES attributes;
+		DECLARE_UNICODE_STRING_SIZE(path, RESOURCE_HUB_PATH_SIZE);
+		LARGE_INTEGER id = Device->SpeakerId[channel];
+		NTSTATUS status = RESOURCE_HUB_CREATE_PATH_FROM_ID(&path, id.LowPart, id.HighPart);
+		if (NT_SUCCESS(status)) {
+			WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
+			attributes.ParentObject = Device->FxDevice;
+			status = WdfIoTargetCreate(Device->FxDevice, &attributes, &Device->SpeakerTarget[channel]);
+		}
+		if (NT_SUCCESS(status)) {
+			WDF_IO_TARGET_OPEN_PARAMS_INIT_OPEN_BY_NAME(&open, &path, GENERIC_READ | GENERIC_WRITE);
+			status = WdfIoTargetOpen(Device->SpeakerTarget[channel], &open);
+			if (!NT_SUCCESS(status)) {
+				WdfObjectDelete(Device->SpeakerTarget[channel]);
+				Device->SpeakerTarget[channel] = NULL;
+			} else {
+				status = Es8388SpeakerWrite(Device->SpeakerTarget[channel], 0x01, 0x00);
+			}
+		}
+		if (!NT_SUCCESS(status)) {
+			DbgPrint("es8323: speaker %lu unavailable (0x%x)\n", channel, status);
+			Es8388CloseSpeakers(Device);
+			return;
+		}
+	}
+	Device->SpeakersReady = TRUE;
+	Device->OutputRoute |= ES8388_ROUTE_OUT2;
+}
+
+//
+// LOUT2/ROUT2 level for the speakers. Normal is 0x1B (-4.5 dB, the level
+// Android's HAL uses); with the REG_DWORD "SpeakerBoost" = 1 in the device's
+// "Device Parameters" key it is 0x1E (0 dB). The user found the normal level
+// right for video and wanted the louder one kept as a boost (November 30,
+// 2026). VitaControl's "Speaker boost" switch writes the value; the driver
+// looks every 2 s while the codec is up (Es8388SpeakerBoostPoll).
+//
+#define ES8388_SPEAKER_NORMAL 0x1B
+#define ES8388_SPEAKER_BOOST  0x1E
+
+static UCHAR Es8388SpeakerLevel(_In_ PES8323_CONTEXT Device)
+{
+	WDFKEY key = NULL;
+	ULONG boost;
+
+	if (!NT_SUCCESS(WdfDeviceOpenRegistryKey(Device->FxDevice, PLUGPLAY_REGKEY_DEVICE,
+		KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &key))) {
+		return ES8388_SPEAKER_NORMAL;
+	}
+	boost = Es8388SaiRegDword(key, L"SpeakerBoost", 0);
+	Device->SpeakerIdleOffMs = Es8388SaiRegDword(key, L"SpeakerIdleOffMs", 5000);
+	WdfRegistryClose(key);
+	return boost == 1 ? ES8388_SPEAKER_BOOST : ES8388_SPEAKER_NORMAL;
+}
+
+//
+// LOUT1/ROUT1 level for the headphones (1.0.0.20). On the Vita Pro (the
+// board with the AW87391 pair) it is 0x11 (-19.5 dB): at 0 dB the headphone
+// amplifier was far too loud, and the user's comfortable level was Windows
+// volume 28 %, measured -19.3 dB. With the REG_DWORD "HeadphoneBoost" = 1 in
+// the device's "Device Parameters" key it is 0x1E (0 dB), the level up to
+// 1.0.0.19. VitaControl's "Headphone boost" switch writes the value after a
+// warning. Other boards keep 0 dB.
+//
+#define ES8388_HEADPHONE_NORMAL 0x11
+#define ES8388_HEADPHONE_BOOST  0x1E
+
+static UCHAR Es8388HeadphoneLevel(_In_ PES8323_CONTEXT Device)
+{
+	WDFKEY key = NULL;
+	ULONG boost;
+
+	if (!Device->DsdAw87391Pair) {
+		return ES8388_HEADPHONE_BOOST;
+	}
+	if (!NT_SUCCESS(WdfDeviceOpenRegistryKey(Device->FxDevice, PLUGPLAY_REGKEY_DEVICE,
+		KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &key))) {
+		return ES8388_HEADPHONE_NORMAL;
+	}
+	boost = Es8388SaiRegDword(key, L"HeadphoneBoost", 0);
+	WdfRegistryClose(key);
+	return boost == 1 ? ES8388_HEADPHONE_BOOST : ES8388_HEADPHONE_NORMAL;
+}
+
+// From the 2 s work item, PASSIVE_LEVEL: follow a change of "HeadphoneBoost".
+VOID Es8388HeadphoneBoostPoll(_In_ PES8323_CONTEXT Device)
+{
+	UCHAR level;
+
+	if (!Device->DsdAw87391Pair || !NT_SUCCESS(Device->InitStatus)) {
+		return;
+	}
+	level = Es8388HeadphoneLevel(Device);
+	if (level == Device->HeadphoneLevel) {
+		return;
+	}
+	if (NT_SUCCESS(es8323_reg_write(Device, 0x2E, level)) &&
+		NT_SUCCESS(es8323_reg_write(Device, 0x2F, level))) {
+		Device->HeadphoneLevel = level;
+	}
+}
+
+// From the 2 s work item, PASSIVE_LEVEL: follow a change of "SpeakerBoost"
+// while the speakers play.
+VOID Es8388SpeakerBoostPoll(_In_ PES8323_CONTEXT Device)
+{
+	UCHAR level;
+
+	if (!Device->SpeakersReady || !Device->SpeakersOn) {
+		return;
+	}
+	level = Es8388SpeakerLevel(Device);
+	if (level == Device->SpeakerLevel || Device->SpeakersIdle) {
+		// Idle: the outputs stay muted; the wake-up writes the level.
+		return;
+	}
+	if (NT_SUCCESS(es8323_reg_write(Device, 0x30, level)) &&
+		NT_SUCCESS(es8323_reg_write(Device, 0x31, level))) {
+		Device->SpeakerLevel = level;
+	}
+	// The jack may have switched to headphones meanwhile, or the idle gate
+	// shut the amplifiers down: their mute wins.
+	if (!Device->SpeakersOn || Device->SpeakersIdle) {
+		(void)es8323_reg_write(Device, 0x30, 0x00);
+		(void)es8323_reg_write(Device, 0x31, 0x00);
+	}
+}
+
+static VOID Es8388SetSpeakersLocked(_In_ PES8323_CONTEXT Device, BOOLEAN Enable)
+{
+	// AW87391 regs 0x02-0x05 (datasheet V1.2): charge pump OVP 8.5 V; PA gain
+	// 18 dB (0x02, chip default; ROCKNIX used 0x00 = 12 dB, too quiet); AGC1
+	// on, AGC2 limit 1.2 W at 8 ohm (0x47, chip default); AGC2 timing default.
+	static const UCHAR setup[] = {0x08, 0x02, 0x47, 0x4e};
+	NTSTATUS status = STATUS_SUCCESS;
+
+	if (!Device->SpeakersReady || (Enable && Device->SpeakersOn && !Device->SpeakersIdle)) {
+		return;
+	}
+
+	// Mute the line outputs before switching the class-D amplifiers.
+	NTSTATUS leftMute = es8323_reg_write(Device, 0x30, 0x00);
+	NTSTATUS rightMute = es8323_reg_write(Device, 0x31, 0x00);
+	if (Enable && NT_SUCCESS(leftMute) && NT_SUCCESS(rightMute) && NT_SUCCESS(Device->InitStatus)) {
+		for (ULONG channel = 0; channel < ARRAYSIZE(Device->SpeakerTarget) && NT_SUCCESS(status); ++channel) {
+			WDFIOTARGET target = Device->SpeakerTarget[channel];
+			for (ULONG i = 0; i < ARRAYSIZE(setup) && NT_SUCCESS(status); ++i) {
+				status = Es8388SpeakerWrite(target, (UCHAR)(0x02 + i), setup[i]);
+			}
+			if (NT_SUCCESS(status)) {
+				status = Es8388SpeakerWrite(target, 0x01, 0x3f);
+			}
+		}
+		// The amps add 18 dB; the codec's level is Es8388SpeakerLevel's.
+		// 1.0.0.18: a wake-up from the idle gate happens with sound already
+		// playing, and the jump from the mute to the level right after the
+		// enable was a pop (the user, December 1, 2026). Let the amplifiers
+		// start on the muted outputs, then step the level up: about 50 ms.
+		UCHAR level = Es8388SpeakerLevel(Device);
+		if (NT_SUCCESS(status)) {
+			Es8388SaiDelayMs(25);
+		}
+		for (UCHAR step = 3; NT_SUCCESS(status) && step < level; step = (UCHAR)(step + 3)) {
+			status = es8323_reg_write(Device, 0x30, step);
+			if (NT_SUCCESS(status)) {
+				status = es8323_reg_write(Device, 0x31, step);
+			}
+			Es8388SaiDelayMs(2);
+		}
+		if (NT_SUCCESS(status)) {
+			status = es8323_reg_write(Device, 0x30, level);
+		}
+		if (NT_SUCCESS(status)) {
+			status = es8323_reg_write(Device, 0x31, level);
+		}
+		if (NT_SUCCESS(status)) {
+			Device->SpeakerLevel = level;
+			Device->SpeakersOn = TRUE;
+			Device->SpeakersIdle = FALSE;
+			if (InterlockedCompareExchange(&Device->StreamActive, 0, 0) == 0) {
+				// Nothing plays: the idle time counts from now.
+				Device->StreamStopTime.QuadPart = (LONGLONG)KeQueryInterruptTime();
+			}
+			return;
+		}
+		(void)es8323_reg_write(Device, 0x30, 0x00);
+		(void)es8323_reg_write(Device, 0x31, 0x00);
+		DbgPrint("es8323: failed to enable the Vita Pro speakers (0x%x)\n", status);
+	}
+
+	for (ULONG channel = 0; channel < ARRAYSIZE(Device->SpeakerTarget); ++channel) {
+		status = Es8388SpeakerWrite(Device->SpeakerTarget[channel], 0x01, 0x00);
+		if (!NT_SUCCESS(status)) {
+			DbgPrint("es8323: speaker %lu mute failed (0x%x)\n", channel, status);
+		}
+	}
+	Device->SpeakersOn = FALSE;
+	Device->SpeakersIdle = FALSE;
+}
+
+VOID Es8388SetSpeakers(_In_ PES8323_CONTEXT Device, BOOLEAN Enable)
+{
+	KeWaitForSingleObject(&Device->SpeakerLock, Executive, KernelMode, FALSE, NULL);
+	Es8388SetSpeakersLocked(Device, Enable);
+	KeReleaseMutex(&Device->SpeakerLock, FALSE);
+}
+
+//
+// The idle gate (1.0.0.17). The AW87391 pair used to stay enabled for as
+// long as the speakers were the route, playing or not: a faint hiss and
+// their quiescent current all day (the user, December 1, 2026: "speaker
+// amps sound always powered on"). csaudiork3x tells the CsAudio callback
+// when its output stream starts and stops (es8388_jack.c keeps
+// StreamActive and StreamStopTime); here, at PASSIVE_LEVEL from the jack
+// work item (a start) and the 2 s work item (the time-out), the amplifiers
+// are shut down SpeakerIdleOffMs after the last stop and brought back on
+// the next start. SpeakersOn is left alone: the route is still the
+// speakers and the jack report must not change. "SpeakerIdleOffMs" = 0 in
+// Device Parameters keeps them on as before.
+//
+VOID Es8388SpeakerIdleApply(_In_ PES8323_CONTEXT Device)
+{
+	BOOLEAN active;
+
+	if (!Device->SpeakersReady) {
+		return;
+	}
+	KeWaitForSingleObject(&Device->SpeakerLock, Executive, KernelMode, FALSE, NULL);
+	active = InterlockedCompareExchange(&Device->StreamActive, 0, 0) != 0;
+	if (Device->SpeakersOn && Device->SpeakersIdle && (active || Device->SpeakerIdleOffMs == 0)) {
+		// Es8388SetSpeakersLocked runs the whole enable sequence again.
+		Es8388SetSpeakersLocked(Device, TRUE);
+		if (!Device->SpeakersIdle) {
+			Device->SpeakerIdleWakes++;
+		}
+	} else if (Device->SpeakersOn && !Device->SpeakersIdle && !active && Device->SpeakerIdleOffMs != 0) {
+		ULONGLONG idle = KeQueryInterruptTime() - (ULONGLONG)Device->StreamStopTime.QuadPart;
+		if (idle >= (ULONGLONG)Device->SpeakerIdleOffMs * 10000ULL) {
+			(void)es8323_reg_write(Device, 0x30, 0x00);
+			(void)es8323_reg_write(Device, 0x31, 0x00);
+			for (ULONG channel = 0; channel < ARRAYSIZE(Device->SpeakerTarget); ++channel) {
+				(void)Es8388SpeakerWrite(Device->SpeakerTarget[channel], 0x01, 0x00);
+			}
+			// A stream that started during the writes is picked up by the
+			// work item its start queued, which waits on SpeakerLock.
+			Device->SpeakersIdle = TRUE;
+			Device->SpeakerIdleOffs++;
+		}
+	}
+	KeReleaseMutex(&Device->SpeakerLock, FALSE);
 }
 
 NTSTATUS Es8388SaiPowerUp(_In_ PES8323_CONTEXT pDevice) {
@@ -382,13 +685,18 @@ NTSTATUS Es8388SaiPowerUp(_In_ PES8323_CONTEXT pDevice) {
 		return status;
 	}
 
-	// The amplifier last, once the outputs are biased and unmuted.
-	Es8388SaiSetAmp(pDevice, TRUE);
+	if (pDevice->SpeakersReady) {
+		// The debounced jack state will select speakers or headphones.
+		Es8388SetSpeakers(pDevice, FALSE);
+	} else {
+		Es8388SaiSetAmp(pDevice, TRUE);
+	}
 	return STATUS_SUCCESS;
 }
 
 VOID Es8388SaiPowerDown(_In_ PES8323_CONTEXT pDevice) {
-	// The amplifier first, so it does not pass on the outputs going down.
+	// Switch off amplifiers before taking down the codec outputs.
+	Es8388SetSpeakers(pDevice, FALSE);
 	Es8388SaiSetAmp(pDevice, FALSE);
 	Es8388SaiWriteTable(pDevice, Es8388SaiStandby, ARRAYSIZE(Es8388SaiStandby));
 }

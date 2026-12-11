@@ -131,18 +131,21 @@ static VOID Es8388DiagWork(_In_ WDFWORKITEM workItem) {
 	WDFDEVICE device = (WDFDEVICE)WdfWorkItemGetParentObject(workItem);
 	PES8323_CONTEXT pDevice = GetDeviceContext(device);
 
-	pDevice->DiagCount++;
-	Es8388DiagDump(pDevice);
+	// The register dump stops after DIAG_MAX_DUMPS; the speaker boost
+	// setting is followed for as long as the codec is up.
+	if (pDevice->DiagCount < DIAG_MAX_DUMPS) {
+		pDevice->DiagCount++;
+		Es8388DiagDump(pDevice);
+	}
+	Es8388SpeakerBoostPoll(pDevice);
+	Es8388HeadphoneBoostPoll(pDevice);
+	Es8388SpeakerIdleApply(pDevice);
 }
 
 static VOID Es8388DiagTimer(_In_ WDFTIMER timer) {
 	WDFDEVICE device = (WDFDEVICE)WdfTimerGetParentObject(timer);
 	PES8323_CONTEXT pDevice = GetDeviceContext(device);
 
-	if (pDevice->DiagCount >= DIAG_MAX_DUMPS) {
-		WdfTimerStop(timer, FALSE);
-		return;
-	}
 	WdfWorkItemEnqueue(pDevice->DiagWorkItem);
 }
 

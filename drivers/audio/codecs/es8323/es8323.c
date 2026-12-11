@@ -512,7 +512,7 @@ Status
 --*/
 {
 	PES8323_CONTEXT pDevice = GetDeviceContext(FxDevice);
-	BOOLEAN fSpbResourceFound = FALSE;
+	ULONG I2cConnections = 0;
 	NTSTATUS status = STATUS_INSUFFICIENT_RESOURCES;
 
 	pDevice->GpioIoCount = 0;
@@ -557,16 +557,15 @@ Status
 			else if (Class == CM_RESOURCE_CONNECTION_CLASS_SERIAL &&
 				Type == CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C)
 			{
-				if (fSpbResourceFound == FALSE)
-				{
-					status = STATUS_SUCCESS;
-					pDevice->I2CContext.I2cResHubId.LowPart = pDescriptor->u.Connection.IdLowPart;
-					pDevice->I2CContext.I2cResHubId.HighPart = pDescriptor->u.Connection.IdHighPart;
-					fSpbResourceFound = TRUE;
+				LARGE_INTEGER id;
+				id.LowPart = pDescriptor->u.Connection.IdLowPart;
+				id.HighPart = pDescriptor->u.Connection.IdHighPart;
+				if (I2cConnections == 0) {
+					pDevice->I2CContext.I2cResHubId = id;
+				} else if (I2cConnections <= ARRAYSIZE(pDevice->SpeakerId)) {
+					pDevice->SpeakerId[I2cConnections - 1] = id;
 				}
-				else
-				{
-				}
+				++I2cConnections;
 			}
 			break;
 		case CmResourceTypeInterrupt:
@@ -615,7 +614,7 @@ Status
 	// An SPB resource is required.
 	//
 
-	if (fSpbResourceFound == FALSE)
+	if (I2cConnections == 0)
 	{
 		status = STATUS_NOT_FOUND;
 		return status;
@@ -645,6 +644,10 @@ Status
 		// A missing amplifier GPIO only costs the headphone output.
 		pDevice->AmpOpenStatus = STATUS_NOT_FOUND;
 		Es8388SaiOpenAmpGpio(pDevice);
+		if (pDevice->DsdAw87391Pair &&
+		    I2cConnections == 1 + ARRAYSIZE(pDevice->SpeakerId)) {
+			Es8388OpenSpeakers(pDevice);
+		}
 		Es8388DiagCreate(pDevice);
 		// A missing jack-detect line only costs the plugged/unplugged state.
 		Es8388JackPrepare(pDevice);
@@ -680,6 +683,7 @@ Status
 	UNREFERENCED_PARAMETER(FxResourcesTranslated);
 
 	Es8388JackRelease(pDevice);
+	Es8388CloseSpeakers(pDevice);
 	Es8388SaiCloseAmpGpio(pDevice);
 	SpbTargetDeinitialize(FxDevice, &pDevice->I2CContext);
 
@@ -900,6 +904,7 @@ IN PWDFDEVICE_INIT DeviceInit
 	//
 
 	devContext = GetDeviceContext(device);
+	KeInitializeMutex(&devContext->SpeakerLock, 0);
 
 	WDF_IO_QUEUE_CONFIG_INIT(&queueConfig, WdfIoQueueDispatchManual);
 

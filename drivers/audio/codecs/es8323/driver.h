@@ -64,6 +64,24 @@ typedef struct _ES8323_CONTEXT
 
 	SPB_CONTEXT I2CContext;
 
+	// The Vita Pro codec has two additional I2C resources, in left/right order.
+	LARGE_INTEGER SpeakerId[2];
+	WDFIOTARGET SpeakerTarget[2];
+	BOOLEAN DsdAw87391Pair;
+	BOOLEAN SpeakersReady;
+	BOOLEAN SpeakersOn;
+	UCHAR SpeakerLevel;         // LOUT2/ROUT2 as last written for the speakers
+	UCHAR HeadphoneLevel;       // LOUT1/ROUT1 as last written (Es8388HeadphoneLevel)
+	// Idle gate (1.0.0.17): the amplifiers are shut down while no playback
+	// stream runs. SpeakersOn stays TRUE (the route is still the speakers).
+	BOOLEAN SpeakersIdle;       // amplifiers off because nothing plays
+	volatile LONG StreamActive; // csaudiork3x's output stream runs
+	LARGE_INTEGER StreamStopTime; // KeQueryInterruptTime at the last stop
+	ULONG SpeakerIdleOffMs;     // "SpeakerIdleOffMs", 0: never (default 5000)
+	KMUTEX SpeakerLock;         // amplifier writes: jack timer, work items
+	ULONG SpeakerIdleOffs;      // counts, saved with the jack diagnostics
+	ULONG SpeakerIdleWakes;
+
 	BOOLEAN ConnectInterrupt;
 
 	//
@@ -87,6 +105,7 @@ typedef struct _ES8323_CONTEXT
 	ULONG DsdInputSelect;
 	ULONG OutputRoute;
 	ULONG InputSelect;
+	BOOLEAN CaptureAlc;
 
 	//
 	// Optional GpioIo: the enable of an amplifier after LOUT1/ROUT1, driven
@@ -162,6 +181,12 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(ES8323_CONTEXT, GetDeviceContext)
 //
 
 BOOLEAN Es8388SaiIsBound(_In_ WDFDEVICE FxDevice);
+VOID Es8388OpenSpeakers(_In_ PES8323_CONTEXT Device);
+VOID Es8388CloseSpeakers(_In_ PES8323_CONTEXT Device);
+VOID Es8388SetSpeakers(_In_ PES8323_CONTEXT Device, BOOLEAN Enable);
+VOID Es8388SpeakerBoostPoll(_In_ PES8323_CONTEXT Device);
+VOID Es8388HeadphoneBoostPoll(_In_ PES8323_CONTEXT Device);
+VOID Es8388SpeakerIdleApply(_In_ PES8323_CONTEXT Device);
 NTSTATUS Es8388SaiOpenAmpGpio(_In_ PES8323_CONTEXT pDevice);
 VOID Es8388SaiCloseAmpGpio(_In_ PES8323_CONTEXT pDevice);
 VOID Es8388SaiSelectRoute(_In_ PES8323_CONTEXT pDevice);

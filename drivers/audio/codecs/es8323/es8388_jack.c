@@ -147,6 +147,10 @@ static void Es8388JackDiagSave(_In_ PES8323_CONTEXT pDevice) {
 	JackPut(key, L"JackEdges", (ULONG)pDevice->JackEdges);
 	JackPut(key, L"JackChanges", pDevice->JackChanges);
 	JackPut(key, L"JackNotifies", pDevice->JackNotifies);
+	JackPut(key, L"SpeakerIdle", pDevice->SpeakersIdle);
+	JackPut(key, L"SpeakerIdleOffs", pDevice->SpeakerIdleOffs);
+	JackPut(key, L"SpeakerIdleWakes", pDevice->SpeakerIdleWakes);
+	JackPut(key, L"StreamActive", (ULONG)pDevice->StreamActive);
 	JackPut(key, L"JackSaradc", pDevice->HpDetSaradcActive);
 	JackPut(key, L"JackSaradcStates", pDevice->SaradcStates);
 	WdfRegistryClose(key);
@@ -285,6 +289,9 @@ static NTSTATUS Es8388JackReadDsd(_In_ PES8323_CONTEXT pDevice) {
 			else if (DsdNameIs(name, "rockchip,input-select") && DsdInteger(value, &v)) {
 				pDevice->DsdInputSelect = v;
 			}
+			else if (DsdNameIs(name, "rockchip,aw87391-pair") && DsdInteger(value, &v)) {
+				pDevice->DsdAw87391Pair = (v == 1);
+			}
 		}
 	}
 	status = (haveIndex || pDevice->HpDetSaradc) ? STATUS_SUCCESS : STATUS_NOT_FOUND;
@@ -302,6 +309,7 @@ VOID Es8388JackSelectGpios(_In_ PES8323_CONTEXT pDevice) {
 	pDevice->HpDetIoIndex = ES8388_NO_INDEX;
 	pDevice->HpDetSaradc = FALSE;
 	pDevice->DsdOutputRoute = ES8388_NO_INDEX;
+	pDevice->DsdAw87391Pair = FALSE;
 	pDevice->DsdInputSelect = ES8388_NO_INDEX;
 	pDevice->HpDetActiveHigh = TRUE;
 	pDevice->HpDetDebounceMs = ES8388_JACK_DEFAULT_DEBOUNCE_MS;
@@ -558,7 +566,8 @@ static VOID Es8388JackNotify(_In_ PES8323_CONTEXT pDevice) {
 	arg.argSz = sizeof(arg);
 	arg.endpointType = EsCsAudioEndpointTypeHeadphone;
 	arg.endpointRequest = EsCsAudioEndpointJackState;
-	arg.jackState.connected = pDevice->JackConnected ? 1 : 0;
+	// Both outputs share this playback endpoint on Vita Pro.
+	arg.jackState.connected = (pDevice->JackConnected || pDevice->SpeakersOn) ? 1 : 0;
 	ExNotifyCallback(pDevice->CsAudioCallback, &arg, &Es8388JackMarker);
 	pDevice->JackNotifies++;
 }
@@ -596,13 +605,19 @@ static VOID Es8388JackTimer(_In_ WDFTIMER timer) {
 	pDevice->JackConnected = connected;
 	pDevice->JackKnown = TRUE;
 
-	// The amplifier follows the jack; D0Entry has just switched it on.
+	BOOLEAN speakersWereOn = pDevice->SpeakersOn;
+	if (pDevice->SpeakersReady && speakersWereOn && connected) {
+		Es8388SetSpeakers(pDevice, FALSE);
+	}
 	if (pDevice->JackAmpGate && pDevice->AmpGpioTarget &&
 		(pDevice->AmpWriteValue != (ULONG)connected || !NT_SUCCESS(pDevice->AmpWriteStatus))) {
 		Es8388SaiSetAmp(pDevice, connected);
 	}
+	if (pDevice->SpeakersReady && !connected && !pDevice->SpeakersOn) {
+		Es8388SetSpeakers(pDevice, TRUE);
+	}
 
-	if (changed) {
+	if (changed || speakersWereOn != pDevice->SpeakersOn) {
 		pDevice->JackChanges++;
 		Es8388JackNotify(pDevice);
 	}
@@ -642,6 +657,7 @@ static VOID Es8388JackWork(_In_ WDFWORKITEM workItem) {
 	PES8323_CONTEXT pDevice = GetDeviceContext(device);
 
 	Es8388JackSaradcApply(pDevice);
+	Es8388SpeakerIdleApply(pDevice);
 	Es8388JackNotify(pDevice);
 }
 
@@ -679,6 +695,21 @@ static VOID Es8388JackCsAudioCallback(PVOID context, PVOID argument1, PVOID argu
 		arg->endpointRequest == EsCsAudioEndpointRegister &&
 		pDevice->JackWorkItem) {
 		WdfWorkItemEnqueue(pDevice->JackWorkItem);
+	}
+	// The playback stream (csaudiork3x's "Headphone" endpoint is its one
+	// output, speakers included) starts or stops: the amplifiers' idle gate.
+	// A Register is answered with a Stop by csaudiork3x; that only restarts
+	// the idle time.
+	if (arg->endpointType == EsCsAudioEndpointTypeHeadphone) {
+		if (arg->endpointRequest == EsCsAudioEndpointStart) {
+			InterlockedExchange(&pDevice->StreamActive, 1);
+			if (pDevice->JackWorkItem) {
+				WdfWorkItemEnqueue(pDevice->JackWorkItem);
+			}
+		} else if (arg->endpointRequest == EsCsAudioEndpointStop) {
+			pDevice->StreamStopTime.QuadPart = (LONGLONG)KeQueryInterruptTime();
+			InterlockedExchange(&pDevice->StreamActive, 0);
+		}
 	}
 }
 
