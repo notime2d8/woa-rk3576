@@ -1,0 +1,87 @@
+;
+; rtkh5bt.inf - Realtek RTL8852BS Bluetooth (Three-wire UART / H5) on the
+; RK3576 UART6 of the Anbernic RG Vita Pro (RTL8852BE-VS module)
+;
+; Target: Windows 11 23H2 on ARM64. Binds ACPI\RKCP8852, which the Vita Pro
+; firmware publishes as \_SB.BTH0 (Platform/Anbernic/VitaPro/AcpiTables/Bluetooth.asl)
+; with UART6's registers and interrupt and the BT_REG_ON and BT_WAKE GPIOs.
+; The driver runs the UART itself, needs rk3xgpio for the two GPIOs, loads
+; the controller's patch and config, and enumerates one child,
+; RTKH5BT\UART_H5 with the compatible ID MS_BTHX_BTHMINI, on which the
+; in-box bth.inf installs BthMini and the Windows Bluetooth stack.
+;
+; The patch and config (rtl8852bs_fw.bin, rtl8852bs_config.bin) are
+; Realtek's, redistributed under LICENCE.rtlwifi_firmware.txt; they are
+; copied to %SystemRoot%\System32\drivers\rtl_bt.
+;
+; Derived from woa-rk3576 bcm4345bt.inf (Ga Hing Woo).
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = 11/28/2026,0.1.0.1
+CatalogFile = rtkh5bt.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir         = 13
+RTKH5BT_Firmware_Files = 12,rtl_bt
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+rtkh5bt.sys          = 1
+rtl8852bs_fw.bin     = 1
+rtl8852bs_config.bin = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...16299
+
+[Standard.NTARM64.10.0...16299]
+%RTKH5BT.DeviceDesc% = RTKH5BT_Inst,ACPI\RKCP8852
+
+[RTKH5BT_Inst.NT]
+CopyFiles = RTKH5BT_CopyFiles,RTKH5BT_Firmware_Files
+
+[RTKH5BT_CopyFiles]
+rtkh5bt.sys
+
+[RTKH5BT_Firmware_Files]
+rtl8852bs_fw.bin
+rtl8852bs_config.bin
+
+[RTKH5BT_Inst.NT.HW]
+AddReg = RTKH5BT_Inst.NT.HW.AddReg
+
+[RTKH5BT_Inst.NT.HW.AddReg]
+; Defaults; the driver also uses these when the values are absent.
+HKR,,"UartClock",0x00010003,24000000
+HKR,,"FirmwarePath",0x00000002,"\SystemRoot\System32\drivers\rtl_bt\rtl8852bs_fw.bin"
+HKR,,"ConfigPath",0x00000002,"\SystemRoot\System32\drivers\rtl_bt\rtl8852bs_config.bin"
+
+[RTKH5BT_Inst.NT.Services]
+AddService = rtkh5bt,0x00000002,RTKH5BT_Service
+
+[RTKH5BT_Service]
+DisplayName   = %RTKH5BT.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\rtkh5bt.sys
+
+[RTKH5BT_Inst.NT.Wdf]
+KmdfService = rtkh5bt, RTKH5BT_wdfsect
+
+[RTKH5BT_wdfsect]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName        = "RG Vita Pro test drivers"
+DiskName            = "RTL8852BS Bluetooth Installation Disk"
+RTKH5BT.DeviceDesc  = "Realtek RTL8852BS Bluetooth (UART H5)"
+RTKH5BT.SvcDesc     = "Realtek RTL8852BS Bluetooth UART H5 Driver"
