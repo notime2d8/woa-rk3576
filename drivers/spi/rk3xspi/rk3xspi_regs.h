@@ -51,6 +51,9 @@ Environment:
 #define RKSPI_CR0_SCPH          (1u << 6)     // clock phase (CPHA)
 #define RKSPI_CR0_SCPOL         (1u << 7)     // clock polarity (CPOL)
 #define RKSPI_CR0_CSM_KEEP      (0u << 8)     // keep CS asserted between frames
+#define RKSPI_CR0_SSD_ONE       (1u << 10)    // one SCK cycle from CS to clock
+#define RKSPI_CR0_EM_BIG        (1u << 11)    // big-endian data in each frame
+#define RKSPI_CR0_BHT_8BIT      (1u << 13)    // use 8-bit bus halfword transfers
 #define RKSPI_CR0_FBM_MSB       (0u << 12)    // MSB first
 #define RKSPI_CR0_FRF_SPI       (0u << 16)    // Motorola SPI frame format
 #define RKSPI_CR0_XFM_TR        (0u << 18)    // transmit & receive (full duplex)

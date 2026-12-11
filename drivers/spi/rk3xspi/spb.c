@@ -273,34 +273,57 @@ Rk3xSpiEvtIoOther(
 {
     PRK3XSPI_CONTEXT ctx = GetControllerContext(Controller);
     PRK3XSPI_TARGET target = GetTargetContext(SpbTarget);
-    PVOID txBuf;
-    PVOID rxBuf;
-    ULONG txLen;
-    ULONG rxLen;
-    BOOLEAN write;
+    SPB_REQUEST_PARAMETERS params;
+    SPB_TRANSFER_DESCRIPTOR tx;
+    SPB_TRANSFER_DESCRIPTOR rx;
+    PMDL txMdl;
+    PMDL rxMdl;
+    PUCHAR txBuffer;
+    PUCHAR rxBuffer;
     NTSTATUS status;
 
     UNREFERENCED_PARAMETER(OutputBufferLength);
     UNREFERENCED_PARAMETER(InputBufferLength);
 
-    //
-    // SPI full-duplex: two equal-length transfers (write = index 0, read =
-    // index 1) clocked simultaneously.
-    //
     if (IoControlCode != IOCTL_SPB_FULL_DUPLEX) {
         SpbRequestComplete(SpbRequest, STATUS_NOT_SUPPORTED);
         return;
     }
 
-    txBuf = Rk3xSpiMapTransfer(SpbRequest, 0, &txLen, &write);
-    rxBuf = Rk3xSpiMapTransfer(SpbRequest, 1, &rxLen, &write);
-    if (txBuf == NULL || rxBuf == NULL || txLen != rxLen) {
+    SPB_REQUEST_PARAMETERS_INIT(&params);
+    SpbRequestGetParameters(SpbRequest, &params);
+    if (params.SequenceTransferCount != 2) {
         SpbRequestComplete(SpbRequest, STATUS_INVALID_PARAMETER);
         return;
     }
 
-    status = Rk3xSpiTransfer(ctx, target, (PUCHAR)txBuf, (PUCHAR)rxBuf, txLen);
+    SPB_TRANSFER_DESCRIPTOR_INIT(&tx);
+    SPB_TRANSFER_DESCRIPTOR_INIT(&rx);
+    SpbRequestGetTransferParameters(SpbRequest, 0, &tx, &txMdl);
+    SpbRequestGetTransferParameters(SpbRequest, 1, &rx, &rxMdl);
 
-    WdfRequestSetInformation((WDFREQUEST)SpbRequest, NT_SUCCESS(status) ? txLen : 0);
+    // The current transfer routine clocks equal-length buffers.
+    if (tx.Direction != SpbTransferDirectionToDevice ||
+        rx.Direction != SpbTransferDirectionFromDevice ||
+        tx.DelayInUs != 0 || rx.DelayInUs != 0 ||
+        tx.TransferLength == 0 || tx.TransferLength > MAXULONG ||
+        tx.TransferLength != rx.TransferLength ||
+        txMdl == NULL || rxMdl == NULL ||
+        tx.TransferLength > MmGetMdlByteCount(txMdl) ||
+        rx.TransferLength > MmGetMdlByteCount(rxMdl)) {
+        SpbRequestComplete(SpbRequest, STATUS_INVALID_PARAMETER);
+        return;
+    }
+
+    txBuffer = MmGetSystemAddressForMdlSafe(txMdl, NormalPagePriority | MdlMappingNoExecute);
+    rxBuffer = MmGetSystemAddressForMdlSafe(rxMdl, NormalPagePriority | MdlMappingNoExecute);
+    if (txBuffer == NULL || rxBuffer == NULL) {
+        SpbRequestComplete(SpbRequest, STATUS_INSUFFICIENT_RESOURCES);
+        return;
+    }
+
+    status = Rk3xSpiTransfer(ctx, target, txBuffer, rxBuffer, (ULONG)tx.TransferLength);
+    WdfRequestSetInformation((WDFREQUEST)SpbRequest,
+                             NT_SUCCESS(status) ? tx.TransferLength + rx.TransferLength : 0);
     SpbRequestComplete(SpbRequest, status);
 }
