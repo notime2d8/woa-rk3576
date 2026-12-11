@@ -1650,6 +1650,25 @@ V383RunGated(
         V383WarmupNow(Ctx, L"Run: warm-up after the IP reset");
     if (faulted)
         V383Fact(Ctx, L"LastMmuFaultAddr", out->bad_reg);
+    /* Every failed run, and the run count and slowest run every 256 runs,
+     * in Device Parameters for a board with no debugger (RunFails,
+     * LastFail*, Runs, RunMaxUs, Timeouts). */
+    if (out->elapsed_us > Ctx->RunMaxUs)
+        Ctx->RunMaxUs = out->elapsed_us;
+    if (out->result != VDPU383_RUN_OK) {
+        Ctx->RunFails++;
+        V383Fact(Ctx, L"RunFails", Ctx->RunFails);
+        V383Fact(Ctx, L"LastFailResult", out->result);
+        V383Fact(Ctx, L"LastFailStatus", out->status);
+        V383Fact(Ctx, L"LastFailIrq", out->irq);
+        V383Fact(Ctx, L"LastFailUs", out->elapsed_us);
+        V383Fact(Ctx, L"LastFailRun", Ctx->Runs);
+        V383Fact(Ctx, L"Timeouts", Ctx->Timeouts);
+    }
+    if ((Ctx->Runs & 255) == 0) {
+        V383Fact(Ctx, L"Runs", Ctx->Runs);
+        V383Fact(Ctx, L"RunMaxUs", Ctx->RunMaxUs);
+    }
     if (Ctx->Runs == 1) {
         V383Fact(Ctx, L"FirstRunResult", out->result);
         V383Fact(Ctx, L"FirstRunStatus", out->status);
@@ -1726,7 +1745,7 @@ V383ImportRevoke(
  * (0: a new import), LastImportPid, ImportFailures, Imports. Written for
  * the first 16 failures and every 64th after; PASSIVE_LEVEL, no lock held.
  */
-#define V383_IMPORT_STAGE_PARAMS        1   /* IOMMU off, token 0, pages 0 or over 256 MiB */
+#define V383_IMPORT_STAGE_PARAMS        1   /* IOMMU off, token 0, pages 0 or over 1 GiB */
 #define V383_IMPORT_STAGE_NOMEM         2   /* the PFN array or the record */
 #define V383_IMPORT_STAGE_HANDLE        3   /* refresh: no such import, another size, another token */
 #define V383_IMPORT_STAGE_IOVA          4   /* no free run of IO addresses */
@@ -1809,7 +1828,10 @@ V383Import(
         V383ImportNote(Ctx, stage, STATUS_NOT_SUPPORTED, pages, handle, &r);
         return STATUS_NOT_SUPPORTED;
     }
-    if (token == 0 || pages == 0 || pages > ((256u * 1024 * 1024) >> PAGE_SHIFT)) {
+    /* Up to 1 GiB: a player's whole picture pool is one texture array, and
+     * VLC's 4K pool (46 NV12 surfaces of 3840x2176) is 546 MiB; at 256 MiB
+     * every 4K picture fell back to a CPU copy (first picture after 4 s). */
+    if (token == 0 || pages == 0 || pages > ((1024u * 1024 * 1024) >> PAGE_SHIFT)) {
         V383ImportNote(Ctx, stage, STATUS_INVALID_PARAMETER, pages, handle, &r);
         return STATUS_INVALID_PARAMETER;
     }

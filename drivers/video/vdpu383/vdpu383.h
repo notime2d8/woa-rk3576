@@ -138,6 +138,7 @@ typedef struct _DEVICE_CONTEXT {
     ULONG           LastIrq, LastStatus;
     ULONG           MmuLastStatus[2], MmuLastFault[2];
     ULONG           Runs, Timeouts;
+    ULONG           RunFails, RunMaxUs;        /* runs that did not end VDPU383_RUN_OK; slowest run (us) */
 
     /* breadcrumbs (Device Parameters), settings */
     volatile LONG   StepSeq;
