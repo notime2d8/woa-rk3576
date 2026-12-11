@@ -68,7 +68,7 @@ const UCHAR RkAdcReportDescriptor[] = {
 const USHORT RkAdcReportDescriptorLength = (USHORT)sizeof(RkAdcReportDescriptor);
 
 static
-VOID
+BOOLEAN
 RkAdcSubmit(
     _In_ PRKADC_CONTEXT ctx,
     _In_reads_(length) PUCHAR report,
@@ -85,20 +85,22 @@ RkAdcSubmit(
     status = VhfReadReportSubmit(ctx->Vhf, &packet);
     if (NT_SUCCESS(status)) {
         ctx->HidReports++;
-    } else {
-        RKADC_LOG("VhfReadReportSubmit(%u) failed 0x%08X", report[0], status);
+        return TRUE;
     }
+    RKADC_LOG("VhfReadReportSubmit(%u) failed 0x%08X", report[0], status);
+    return FALSE;
 }
 
-/* Lock held.  key: index into the keymap, or SARADC_NO_KEY. */
+/* Lock held. Publish both debounced key channels in one report. */
 VOID
 RkAdcHidReport(
-    _In_ PRKADC_CONTEXT ctx,
-    _In_ int key
+    _In_ PRKADC_CONTEXT ctx
     )
 {
     SARADC_HID_STATE now;
     UCHAR report[5];
+    int key = ctx->KeyDebounce.Stable;
+    USHORT aux = 0;
 
     if (ctx->Vhf == NULL || !ctx->VhfStarted) {
         return;
@@ -109,23 +111,36 @@ RkAdcHidReport(
         SaradcHidStateFromUsage(0, &now);
     }
 
-    if (now.Consumer != ctx->HidLast.Consumer) {
+    if (ctx->HaveAuxKey && ctx->AuxKeyDebounce.Stable == 0) {
+        aux = ctx->AuxKeyConsumer;
+    }
+    if (aux == now.Consumer) {
+        aux = 0;
+    }
+
+    if (now.Consumer != ctx->HidLast.Consumer || aux != ctx->HidLastAuxConsumer) {
         report[0] = RKADC_REPORT_CONSUMER;
         report[1] = (UCHAR)(now.Consumer & 0xFF);
         report[2] = (UCHAR)(now.Consumer >> 8);
-        report[3] = 0;
-        report[4] = 0;
-        RkAdcSubmit(ctx, report, 5);
+        report[3] = (UCHAR)(aux & 0xFF);
+        report[4] = (UCHAR)(aux >> 8);
+        if (RkAdcSubmit(ctx, report, 5)) {
+            ctx->HidLast.Consumer = now.Consumer;
+            ctx->HidLastAuxConsumer = aux;
+        }
     }
     if (now.System != ctx->HidLast.System) {
         report[0] = RKADC_REPORT_SYSTEM;
         report[1] = (UCHAR)(now.System & 0x3);
-        RkAdcSubmit(ctx, report, 2);
+        if (RkAdcSubmit(ctx, report, 2)) {
+            ctx->HidLast.System = now.System;
+        }
     }
     if (now.Vendor != ctx->HidLast.Vendor) {
         report[0] = RKADC_REPORT_VENDOR;
         report[1] = (UCHAR)now.Vendor;
-        RkAdcSubmit(ctx, report, 2);
+        if (RkAdcSubmit(ctx, report, 2)) {
+            ctx->HidLast.Vendor = now.Vendor;
+        }
     }
-    ctx->HidLast = now;
 }

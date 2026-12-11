@@ -333,15 +333,15 @@ RkAdcEvtTimer(
             /* No key counts until the keys have been seen released: a
              * key held through boot, or a converter reading 0 V, must not
              * press the power button. */
-            if (SaradcDebounceStep(&ctx->KeyDebounce,
-                                   SaradcKeyArmStep(&ctx->KeyArm,
-                                                    SaradcKeysClassify(&ctx->Keymap, keysUv)))) {
-                RkAdcHidReport(ctx, ctx->KeyDebounce.Stable);
-            }
+            SaradcDebounceStep(&ctx->KeyDebounce,
+                SaradcKeyArmStep(&ctx->KeyArm, SaradcKeysClassify(&ctx->Keymap, keysUv)));
             armedNow = (BOOLEAN)(ctx->KeyArm.Armed && !ctx->KeyArmSaved);
             if (armedNow) {
                 ctx->KeyArmSaved = TRUE;
             }
+        } else if (ctx->HaveAuxKey) {
+            // A working secondary channel can mask primary conversion failures.
+            SaradcDebounceStep(&ctx->KeyDebounce, SARADC_NO_KEY);
         }
     }
 
@@ -361,6 +361,18 @@ RkAdcEvtTimer(
         }
     }
 
+    if (ctx->HaveAuxKey) {
+        int classified = SARADC_NO_KEY;
+
+        status = RkAdcConvertLocked(ctx, ctx->AuxKeyChannel, &raw);
+        if (NT_SUCCESS(status)) {
+            ULONG uv = SaradcRawToMicrovolts(raw, ctx->VrefMicrovolts, RKADC_BITS);
+            classified = SaradcKeyArmStep(&ctx->AuxKeyArm,
+                                         SaradcKeysClassify(&ctx->AuxKeymap, uv));
+        }
+        SaradcDebounceStep(&ctx->AuxKeyDebounce, classified);
+    }
+
     if (ctx->TimeoutsInRow >= RKADC_MAX_TIMEOUTS) {
         /* The converter does not answer: its clock is off, or this is not
          * the block the firmware says it is.  Stop rather than spin. */
@@ -368,10 +380,14 @@ RkAdcEvtTimer(
         ctx->Polling = FALSE;
         ctx->Stopped = TRUE;
         stopped = TRUE;
-        if (ctx->HaveKeys && ctx->KeyDebounce.Stable != SARADC_NO_KEY) {
+        if (ctx->HaveKeys) {
             SaradcDebounceInit(&ctx->KeyDebounce, SARADC_NO_KEY, ctx->KeySamples);
-            RkAdcHidReport(ctx, SARADC_NO_KEY);
+            SaradcDebounceInit(&ctx->AuxKeyDebounce, SARADC_NO_KEY, ctx->KeySamples);
         }
+    }
+
+    if (ctx->HaveKeys) {
+        RkAdcHidReport(ctx);
     }
 
     RkAdcArmTimerLocked(ctx);
@@ -541,6 +557,8 @@ RkAdcEvtD0Entry(
         SaradcKeyArmInit(&ctx->KeyArm, RKADC_KEY_ARM_SAMPLES);
         ctx->KeyArmSaved = FALSE;
         SaradcDebounceInit(&ctx->KeyDebounce, SARADC_NO_KEY, ctx->KeySamples);
+        SaradcKeyArmInit(&ctx->AuxKeyArm, RKADC_KEY_ARM_SAMPLES);
+        SaradcDebounceInit(&ctx->AuxKeyDebounce, SARADC_NO_KEY, ctx->KeySamples);
     }
     ctx->Polling = (BOOLEAN)(ctx->HaveJack || (ctx->HaveKeys && ctx->VhfStarted));
     if (ctx->Polling) {
@@ -563,9 +581,10 @@ RkAdcEvtD0Exit(
     WdfWaitLockAcquire(ctx->Lock, NULL);
     ctx->Polling = FALSE;
     /* No key outlives the device. */
-    if (ctx->HaveKeys && ctx->KeyDebounce.Stable != SARADC_NO_KEY) {
+    if (ctx->HaveKeys) {
         SaradcDebounceInit(&ctx->KeyDebounce, SARADC_NO_KEY, ctx->KeySamples);
-        RkAdcHidReport(ctx, SARADC_NO_KEY);
+        SaradcDebounceInit(&ctx->AuxKeyDebounce, SARADC_NO_KEY, ctx->KeySamples);
+        RkAdcHidReport(ctx);
     }
     RkAdcQuiesceLocked(ctx);
     WdfWaitLockRelease(ctx->Lock);

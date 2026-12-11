@@ -51,6 +51,10 @@ typedef struct _RKADC_DSD {
     ULONG PollMs;
     ULONG KeysChannel;
     ULONG Keyup;
+    ULONG AuxChannel;
+    ULONG AuxKeyup;
+    ULONG AuxPress;
+    ULONG AuxUsage;
     ULONG PressCount;
     ULONG Press[RK3X_SARADC_MAX_KEYS];
     ULONG CodeCount;
@@ -150,6 +154,14 @@ DsdProperty(
         d->CodeCount = DsdIntegers(value, d->Code, RK3X_SARADC_MAX_KEYS);
     } else if (DsdNameIs(name, "rockchip,adc-keys-hid-usage")) {
         d->UsageCount = DsdIntegers(value, d->Usage, RK3X_SARADC_MAX_KEYS);
+    } else if (DsdNameIs(name, "rockchip,aux-key-channel") && DsdInteger(value, &v)) {
+        d->AuxChannel = v;
+    } else if (DsdNameIs(name, "rockchip,aux-keyup-microvolt") && DsdInteger(value, &v)) {
+        d->AuxKeyup = v;
+    } else if (DsdNameIs(name, "rockchip,aux-key-press-microvolt") && DsdInteger(value, &v)) {
+        d->AuxPress = v;
+    } else if (DsdNameIs(name, "rockchip,aux-key-hid-usage") && DsdInteger(value, &v)) {
+        d->AuxUsage = v;
     } else if (DsdNameIs(name, "rockchip,jack-channel") && DsdInteger(value, &v)) {
         d->JackChannel = v;
     } else if (DsdNameIs(name, "rockchip,jack-plugged-below-microvolt") && DsdInteger(value, &v)) {
@@ -305,6 +317,7 @@ RkAdcReadConfig(
     d.Vref = RKADC_DEFAULT_VREF_UV;
     d.PollMs = RKADC_DEFAULT_POLL_MS;
     d.KeysChannel = RK3X_SARADC_NO_CHANNEL;
+    d.AuxChannel = RK3X_SARADC_NO_CHANNEL;
     d.JackChannel = RK3X_SARADC_NO_CHANNEL;
     d.JackDebounce = RKADC_DEFAULT_JACK_MS;
 
@@ -350,6 +363,19 @@ RkAdcReadConfig(
         }
         SaradcDebounceInit(&ctx->KeyDebounce, SARADC_NO_KEY, ctx->KeySamples);
         SaradcKeyArmInit(&ctx->KeyArm, RKADC_KEY_ARM_SAMPLES);
+    }
+
+    // Optional consumer control on its own ADC channel and debounce state.
+    ctx->HaveAuxKey = (BOOLEAN)(ctx->HaveKeys && d.AuxChannel < RKADC_CHANNELS &&
+        d.AuxChannel != ctx->KeysChannel && d.AuxKeyup > d.AuxPress &&
+        d.AuxKeyup <= ctx->VrefMicrovolts && (d.AuxUsage >> 16) == SARADC_HID_PAGE_CONSUMER &&
+        SaradcHidUsageSupported(d.AuxUsage));
+    if (ctx->HaveAuxKey) {
+        ctx->AuxKeyChannel = d.AuxChannel;
+        ctx->AuxKeymap.Count = 1;
+        ctx->AuxKeymap.KeyupMicrovolts = d.AuxKeyup;
+        ctx->AuxKeymap.PressMicrovolts[0] = d.AuxPress;
+        ctx->AuxKeyConsumer = (USHORT)d.AuxUsage;
     }
 
     /* jack: a channel and a plugged-below threshold */
