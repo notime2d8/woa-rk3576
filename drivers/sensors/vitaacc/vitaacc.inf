@@ -1,0 +1,68 @@
+;
+; vitaacc.inf - Integrated motion sensor (Anbernic RG Vita Pro)
+;
+; Target: Windows on ARM64. Binds ACPI\RKCP0A18 and reads the ICM-42607-P
+; over I2C. VHF publishes HID accelerometer and gyrometer collections.
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = HIDClass
+ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = vitaacc.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+vitaacc.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...16299
+
+[Standard.NTARM64.10.0...16299]
+%VITAACC.DeviceDesc% = VITAACC_Inst,ACPI\RKCP0A18
+
+[VITAACC_Inst.NT]
+CopyFiles = VITAACC_CopyFiles
+
+[VITAACC_CopyFiles]
+vitaacc.sys
+
+[VITAACC_Inst.NT.HW]
+AddReg = VITAACC_Inst.NT.HW.AddReg
+
+[VITAACC_Inst.NT.HW.AddReg]
+; vhf.sys under this driver, as the VHF documentation requires.
+HKR,,"LowerFilters",0x00010000,"vhf"
+
+[VITAACC_Inst.NT.Services]
+AddService = vitaacc,0x00000002,VITAACC_Service
+
+[VITAACC_Service]
+DisplayName   = %VITAACC.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\vitaacc.sys
+
+[VITAACC_Inst.NT.Wdf]
+KmdfService = vitaacc, VITAACC_wdfsect
+
+[VITAACC_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+ProviderName       = "woa-rk3576"
+DiskName           = "VITAACC Motion Sensor Installation Disk"
+VITAACC.DeviceDesc = "RG Vita Pro Motion Sensor"
+VITAACC.SvcDesc    = "RG Vita Pro Motion Sensor Driver"

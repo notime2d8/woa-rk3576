@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  WDK / EWDK KMDF driver project for vitaacc (Windows on ARM64).
+
+  Build (EWDK prompt, after LaunchBuildEnv.cmd):
+      msbuild vitaacc.vcxproj /p:Configuration=Release /p:Platform=ARM64
+-->
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|ARM64">
+      <Configuration>Debug</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|ARM64">
+      <Configuration>Release</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{D82AD3AD-785B-4407-87BE-9576E95C4CCD}</ProjectGuid>
+    <TemplateGuid>{dd38f7fc-d7bd-488b-9242-7d8754cde80d}</TemplateGuid>
+    <RootNamespace>vitaacc</RootNamespace>
+    <MinimumVisualStudioVersion>14.0</MinimumVisualStudioVersion>
+    <Configuration>Release</Configuration>
+    <Platform Condition="'$(Platform)' == ''">ARM64</Platform>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+
+  <PropertyGroup Label="Configuration">
+    <TargetVersion>Windows10</TargetVersion>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+    <PlatformToolset>WindowsKernelModeDriver10.0</PlatformToolset>
+    <ConfigurationType>Driver</ConfigurationType>
+    <DriverType>KMDF</DriverType>
+    <DriverTargetPlatform>Universal</DriverTargetPlatform>
+    <!--
+      Catalog target list. The WDK default for ARM64 is Server10_ARM64, i.e.
+      build 14393, which predates the 16299 these INFs require for DIRID 13, so
+      inf2cat finds no installable DDInstall section and fails signability.
+      RS3 is 16299, the real floor. 10_GE (Windows 11 24H2) is deliberately
+      absent: RK3576 is ARMv8.0 and 24H2 requires ARMv8.1 LSE atomics, so it
+      cannot boot on this silicon (see docs/BUILDING.md).
+    -->
+    <Inf2CatWindowsVersionList>10_RS3_ARM64,10_RS4_ARM64,10_RS5_ARM64,10_19H1_ARM64,10_VB_ARM64,10_CO_ARM64,10_NI_ARM64</Inf2CatWindowsVersionList>
+    <!-- Must be declared here: the WDK targets read it at Cpp.props time. -->
+    <KMDF_VERSION_MAJOR>1</KMDF_VERSION_MAJOR>
+    <KMDF_VERSION_MINOR>33</KMDF_VERSION_MINOR>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard_C>stdc11</LanguageStandard_C>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <!-- _KERNEL_MODE is predefined by the WDK toolset; redefining it is C4117. -->
+      <PreprocessorDefinitions>%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- spb.h, reshub.h and vhf.h are in Include\<ver>\shared, already on the path. -->
+    </ClCompile>
+    <Link>
+      <!--
+        vhfkm.lib is the VHF static library (vhf.sys is the in-box lower
+        filter). ntstrsafe.lib for RESOURCE_HUB_CREATE_PATH_FROM_ID.
+      -->
+      <AdditionalDependencies>$(DDK_LIB_PATH)vhfkm.lib;$(DDK_LIB_PATH)ntstrsafe.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <Inf>
+      <SpecifyArchitecture>true</SpecifyArchitecture>
+      <Architecture>arm64</Architecture>
+    </Inf>
+  </ItemDefinitionGroup>
+
+  <ItemGroup>
+    <ClCompile Include="driver.c" />
+    <ClCompile Include="icm42607.c" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ClInclude Include="icm42607.h" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Inf Include="vitaacc.inf" />
+  </ItemGroup>
+
+
+  <!--
+    Stage the built .sys (and the stamped INF) into the package directory.
+    Without this the package directory holds only the INF, and inf2cat's
+    signability test fails with 22.9.1 "vitaacc.sys ... is missing".
+  -->
+  <ItemGroup>
+    <FilesToPackage Include="$(TargetPath)" />
+    <FilesToPackage Include="@(Inf->'%(CopyOutput)')" Condition="'@(Inf)'!=''" />
+  </ItemGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
