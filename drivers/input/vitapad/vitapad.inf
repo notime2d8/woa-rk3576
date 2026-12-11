@@ -1,0 +1,88 @@
+;
+; vitapad.inf - Integrated gamepad (Anbernic RG Vita Pro)
+;
+; Target: Windows on ARM64. Binds ACPI\RKCP0A17 and reads buttons and axes
+; over GPIO and SPI. VHF publishes a HID gamepad collection.
+;
+; The mode picks what Windows sees:
+;   0  the HID gamepad
+;   1  an Xbox controller for XInput games. The collection carries
+;      HID\VID_045E&PID_02FF&IG_00, so Windows' own xinputhid.inf loads
+;      xinputhid.sys on it; nothing else is installed for it.
+; VitaPadMode (device key, Device Parameters) is the mode chosen on the
+; device: holding Menu + Select + Start for two seconds switches and saves
+; it. Without it, VitaPadDefaultMode below applies.
+;
+; From 1.0.0.18 the driver also offers a device interface for the VitaControl
+; panel (WindowsDrivers/ControlPanel): stick LEDs, calibration, deadzones,
+; A/B swap, the mode, and Menu shortcuts (Menu + R1 opens the panel).
+;
+; Copyright (c) 2026 Ga Hing Woo <gahing@gahingwoo.com>
+; SPDX-License-Identifier: GPL-2.0-only
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = HIDClass
+ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider    = %ProviderName%
+DriverVer   = ; set by stampinf during build
+CatalogFile = vitapad.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+vitapad.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...16299
+
+[Standard.NTARM64.10.0...16299]
+%VITAPAD.DeviceDesc% = VITAPAD_Inst,ACPI\RKCP0A17
+
+[VITAPAD_Inst.NT]
+CopyFiles = VITAPAD_CopyFiles
+
+[VITAPAD_CopyFiles]
+vitapad.sys
+
+[VITAPAD_Inst.NT.HW]
+AddReg = VITAPAD_Inst.NT.HW.AddReg
+
+[VITAPAD_Inst.NT.HW.AddReg]
+; vhf.sys under this driver, as the VHF documentation requires.
+HKR,,"LowerFilters",0x00010000,"vhf"
+; The control panel interface (vitapadctl.h): SYSTEM and Administrators only.
+HKR,,"Security",,"D:P(A;;GA;;;SY)(A;;GA;;;BA)"
+; The package's default mode, rewritten on every install (a mode chosen on
+; the device, VitaPadMode, still wins). The Xbox controller since 1.0.0.20
+; (the user's decision of December 8, 2026: it worked in ARMSX2, and rumble
+; and the DuckStation defaults need it).
+HKR,,"VitaPadDefaultMode",0x00010001,1
+
+[VITAPAD_Inst.NT.Services]
+AddService = vitapad,0x00000002,VITAPAD_Service
+
+[VITAPAD_Service]
+DisplayName   = %VITAPAD.SvcDesc%
+ServiceType   = 1 ; SERVICE_KERNEL_DRIVER
+StartType     = 3 ; SERVICE_DEMAND_START
+ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\vitapad.sys
+
+[VITAPAD_Inst.NT.Wdf]
+KmdfService = vitapad, VITAPAD_wdfsect
+
+[VITAPAD_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+ProviderName       = "woa-rk3576"
+DiskName           = "VITAPAD Gamepad Installation Disk"
+VITAPAD.DeviceDesc  = "RG Vita Pro Gamepad Controller"
+VITAPAD.SvcDesc     = "RG Vita Pro Gamepad Driver"
