@@ -1,0 +1,45 @@
+; SPDX-License-Identifier: BSD-2-Clause-Patent
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = 11/27/2026,0.2.0.0
+CatalogFile = vitausbc.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DeviceDescription%,,,
+
+[SourceDisksFiles]
+vitausbc.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...22621
+
+[Standard.NTARM64.10.0...22621]
+%DeviceDescription% = UsbCInstall,ACPI\RKCP0A1A
+
+[UsbCInstall.NT]
+CopyFiles = UsbCFiles
+
+[UsbCFiles]
+vitausbc.sys
+
+[UsbCInstall.NT.Services]
+AddService = vitausbc,0x00000002,UsbCService
+
+[UsbCService]
+DisplayName   = %DeviceDescription%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\vitausbc.sys
+
+[Strings]
+ProviderName      = "edk2-rk3576"
+DeviceDescription = "RG Vita Pro USB-C Power"
