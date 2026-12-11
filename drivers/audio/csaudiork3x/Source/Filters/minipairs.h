@@ -160,7 +160,7 @@ ENDPOINT_MINIPAIR HdmiMiniports =
     L"TopologyHdmi",                                     // make sure this or the template name matches with KSNAME_TopologySpeaker in the inf's [Strings] section 
     NULL,                                                   // optional template name
     CreateMiniportTopologyCsAudioRk3x,
-    &HdmiTopoMiniportFilterDescriptor,
+    &HdmiJackTopoMiniportFilterDescriptor,                  // presence from the display driver
     0, NULL,                                                // Interface properties
     L"WaveHdmi",                                         // make sure this or the template name matches with KSNAME_WaveSpeaker in the inf's [Strings] section
     NULL,                                                   // optional template name
@@ -173,7 +173,36 @@ ENDPOINT_MINIPAIR HdmiMiniports =
     SIZEOF_ARRAY(HdmiPinDeviceFormatsAndModes),
     SpeakerTopologyPhysicalConnections,
     SIZEOF_ARRAY(SpeakerTopologyPhysicalConnections),
-    ENDPOINT_NO_FLAGS,
+    ENDPOINT_JACK_PRESENCE,                                 // see hdmitoptable.h
+};
+
+//
+// The DisplayPort endpoint (RK3576 spdif_tx3 into the DisplayPort controller,
+// "rockchip,tplg" = "dp"): the HDMI endpoint's filters, format and presence
+// handling under its own interface names, so that the INF names it and a
+// board with both shows two different endpoints.
+//
+static
+ENDPOINT_MINIPAIR DpMiniports =
+{
+    eOutputDevice,
+    L"TopologyDp",
+    NULL,                                                   // optional template name
+    CreateMiniportTopologyCsAudioRk3x,
+    &HdmiJackTopoMiniportFilterDescriptor,                  // presence from the display driver
+    0, NULL,                                                // Interface properties
+    L"WaveDp",
+    NULL,                                                   // optional template name
+    CreateMiniportWaveRTCsAudioRk3x,
+    &HdmiWaveMiniportFilterDescriptor,                      // 24 in 32-bit, see hdmiwavtable.h
+    0,                                                      // Interface properties
+    NULL,
+    HDMI_DEVICE_MAX_CHANNELS,
+    HdmiPinDeviceFormatsAndModes,
+    SIZEOF_ARRAY(HdmiPinDeviceFormatsAndModes),
+    SpeakerTopologyPhysicalConnections,
+    SIZEOF_ARRAY(SpeakerTopologyPhysicalConnections),
+    ENDPOINT_JACK_PRESENCE,                                 // see hdmitoptable.h
 };
 
 //
@@ -288,6 +317,12 @@ static
 PENDPOINT_MINIPAIR  g_RenderHDMIEndpoints[] =
 {
     &HdmiMiniports
+};
+
+static
+PENDPOINT_MINIPAIR  g_RenderDpEndpoints[] =
+{
+    &DpMiniports
 };
 
 static

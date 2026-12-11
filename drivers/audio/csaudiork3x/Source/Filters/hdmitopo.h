@@ -19,4 +19,8 @@ NTSTATUS PropertyHandler_HdmiTopoFilter(_In_ PPCPROPERTY_REQUEST PropertyRequest
 
 NTSTATUS PropertyHandler_HdmiTopology(_In_ PPCPROPERTY_REQUEST PropertyRequest);
 
+NTSTATUS PropertyHandler_HdmiJackTopoFilter(_In_ PPCPROPERTY_REQUEST PropertyRequest);
+
+NTSTATUS EventHandler_HdmiJack(_In_ PPCEVENT_REQUEST EventRequest);
+
 #endif // _CSAUDIORK3X_HEADPHONETOPO_H_

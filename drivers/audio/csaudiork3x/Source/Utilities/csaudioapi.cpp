@@ -82,8 +82,12 @@ void CCsAudioRk3xHW::CSAudioAPICalled(CsAudioArg arg) {
 		ExNotifyCallback(this->CSAudioAPICallback, &newArg, &CsAudioArg2);
 	}
 	else if (arg.endpointRequest == CSAudioEndpointJackState &&
-		arg.endpointType == CSAudioEndpointTypeHeadphone &&
+		arg.endpointType == (this->isDp ? CSAudioEndpointTypeDp :
+			(this->isHdmi ? CSAudioEndpointTypeHdmi : CSAudioEndpointTypeHeadphone)) &&
 		arg.argSz >= RTL_SIZEOF_THROUGH_FIELD(CsAudioArg, jackState)) {
+		// The headphone jack on the codec's instance, HDMI presence on the
+		// "hdmi" one, DisplayPort presence on the "dp" one: the instances
+		// (SAI1, SAI6, spdif_tx3) share the callback.
 		jack_report(arg.jackState.connected != 0);
 	}
 }
@@ -164,6 +168,8 @@ void CCsAudioRk3xHW::jack_diag_save() {
 	jack_put(key, L"JackReports", this->jackReports);
 	jack_put(key, L"JackEvents", this->jackEvents);
 	jack_put(key, L"JackTopologyRegistered", this->jackPortEvents != NULL);
+	jack_put(key, L"JackIsHdmi", this->isHdmi);
+	jack_put(key, L"JackIsDp", this->isDp);
 	ZwClose(key);
 }
 

@@ -89,6 +89,10 @@ Return Value:
     }
 
     this->isSai = (this->rkTPLG.sai != 0);
+    this->isSpdif = (this->rkTPLG.spdif != 0);
+    if (this->isSpdif) {
+        this->isSai = FALSE;
+    }
 #endif
     
     MixerReset();
@@ -103,10 +107,23 @@ bool CCsAudioRk3xHW::ResourcesValidated() {
         return false;
 
     this->isJack = (strcmp(this->rkTPLG.audio_tplg, JACK_TPLG) == 0);
+    this->isHdmi = (strcmp(this->rkTPLG.audio_tplg, HDMI_TPLG) == 0);
+    this->isDp = (strcmp(this->rkTPLG.audio_tplg, DP_TPLG) == 0);
 
     if (this->isJack) {
         if (!NT_SUCCESS(this->CSAudioAPIInit()))
             return false;
+    } else if (this->isHdmi || this->isDp) {
+        // HDMI or DisplayPort presence from the display driver.  Without the
+        // callback the HDMI endpoint stays plugged, as before: not a reason
+        // to fail.  The DisplayPort endpoint is new and starts unplugged: it
+        // appears when the display driver says a DisplayPort sink with audio
+        // is driven, so it never takes the default output from the speakers
+        // with nothing on the USB-C port.
+        if (this->isDp) {
+            this->jackIsConnected = FALSE;
+        }
+        (void)this->CSAudioAPIInit();
     }
 
     return true;
@@ -165,6 +182,12 @@ NTSTATUS CCsAudioRk3xHW::rk3x_init() {
     this->initCalls++;
 
     this->m_rkdspInterface.SetDSPPowerState(this->m_rkdspInterface.Context, PowerDeviceD0);
+
+    if (this->isSpdif) {
+        NTSTATUS spdifStatus = spdif_init();
+        diag_save();
+        return spdifStatus;
+    }
 
     if (this->isSai) {
         NTSTATUS saiStatus = sai_init();
@@ -253,7 +276,9 @@ NTSTATUS CCsAudioRk3xHW::rk3x_init() {
 
 NTSTATUS CCsAudioRk3xHW::rk3x_deinit() {
 #if USERKHW
-    if (this->isSai) {
+    if (this->isSpdif) {
+        spdif_deinit();
+    } else if (this->isSai) {
         sai_deinit();
     }
 
@@ -266,6 +291,10 @@ NTSTATUS CCsAudioRk3xHW::rk3x_deinit() {
 }
 
 BOOLEAN CCsAudioRk3xHW::rk3x_irq() {
+    if (this->isSpdif) {
+        return FALSE;       // no SPDIF interrupt is ever enabled (spdif_init)
+    }
+
     if (this->isSai) {
         return sai_irq();
     }
@@ -334,10 +363,10 @@ NTSTATUS CCsAudioRk3xHW::rk3x_program_dma_inner(eDeviceType deviceType, PMDL mdl
     case eOutputDevice:
         dmaIndex = this->rkTPLG.tx;
         i2sStream->recording = FALSE;
-        deviceReg = this->isSai ? SAI_TXDR : I2S_TXDR;
+        deviceReg = this->isSpdif ? SPDIF_SMPDR : (this->isSai ? SAI_TXDR : I2S_TXDR);
         break;
     case eInputDevice:
-        if (this->isSai && !this->isJack) {
+        if (this->isSpdif || (this->isSai && !this->isJack)) {
             return STATUS_NOT_SUPPORTED;    // the HDMI topology has no capture
         }
         dmaIndex = this->rkTPLG.rx;
@@ -433,6 +462,10 @@ NTSTATUS CCsAudioRk3xHW::rk3x_play(eDeviceType deviceType) {
 
     switch (deviceType) {
     case eOutputDevice:
+        if (this->isSpdif) {
+            spdif_play();
+            break;
+        }
         if (this->isSai) {
             sai_play(eOutputDevice);
             break;
@@ -498,6 +531,10 @@ NTSTATUS CCsAudioRk3xHW::rk3x_stop(eDeviceType deviceType) {
 
     switch (deviceType) {
     case eOutputDevice:
+        if (this->isSpdif) {
+            spdif_stop();
+            break;
+        }
         if (this->isSai) {
             sai_stop(eOutputDevice);
             break;
@@ -525,8 +562,8 @@ NTSTATUS CCsAudioRk3xHW::rk3x_stop(eDeviceType deviceType) {
         diag->freeChannelFail++;
     }
 
-    if (this->isSai) {
-        // sai_stop() already cleared the TX or RX logic.
+    if (this->isSai || this->isSpdif) {
+        // sai_stop() and spdif_stop() already cleared the TX or RX logic.
         i2sStream->dmaThread = NULL;
         i2sStream->bufferBytes = 0;
         i2sStream->isActive = FALSE;
@@ -778,6 +815,102 @@ BOOLEAN CCsAudioRk3xHW::sai_irq() {
 #endif
 
 #if USERKHW
+//=============================================================================
+// SPDIF transmitter (RK3576 spdif_tx3)
+//
+// DisplayPort audio on the RK3576 is not an I2S link: the SoC's spdif_tx3
+// feeds the DisplayPort controller's SPDIF input inside the chip (vendor
+// rk3576.dtsi spdif_tx3 and the board's dp0_sound: cpu = spdif_tx3, codec =
+// dp0).  The sequence is the vendor kernel's sound/soc/rockchip/
+// rockchip_spdif.c: hw_params in spdif_init, trigger start and stop in
+// spdif_play and spdif_stop.  One fixed stream, the "dp" topology's: 48 kHz,
+// 2 channels, one 32-bit FIFO word per sample with the sample in its upper
+// 24 bits (what Linux sets for S32_LE), the same Windows format as the
+// "hdmi" topology.
+//
+// The firmware sets mclk_spdif_tx3 and ungates the block's clocks (edk2-rk3576
+// DwHdmiQpAudio.c, PcdDpAudioPreset) and gives the mclk as "rockchip,mclk-fs";
+// the block is in PD_VO1, which the firmware powers for DisplayPort Alt Mode
+// (the ACPI device is only there when all of that holds).  The display driver
+// sets the DisplayPort controller's audio input and packets up.  Nothing here
+// touches the CRU or the controller.
+//=============================================================================
+
+#define SPDIF_RATE_HZ       48000u
+#define SPDIF_BMC_FS        128u        // biphase mark clock = 128 fs
+#define SPDIF_TX_DMA_LEVEL  16u         // as Linux; the PL330 bursts are 8 words
+
+//
+// IEC 60958 consumer channel status for 48 kHz and a 24-bit sample, as
+// snd_pcm_create_iec958_consumer_hw_params() fills it:
+//   CS0 0x04 not copyright, CS1 0x00 general, CS2 0x00,
+//   CS3 0x02 48 kHz, CS4 0x0B 24-bit, CS5 0x00.
+// CHNSRn holds bytes 2n and 2n+1, once for each subframe (CS_FRAME).
+//
+#define SPDIF_CS_FRAME(lo, hi)  ((((UINT32)(hi) << 8) | (lo)) * 0x00010001u)
+#define SPDIF_CHNSR0_VALUE      SPDIF_CS_FRAME(0x04, 0x00)
+#define SPDIF_CHNSR1_VALUE      SPDIF_CS_FRAME(0x00, 0x02)
+#define SPDIF_CHNSR2_VALUE      SPDIF_CS_FRAME(0x0B, 0x00)
+
+NTSTATUS CCsAudioRk3xHW::spdif_init() {
+    UINT32 mclkFs = this->rkTPLG.mclk_fs ? this->rkTPLG.mclk_fs : 256;
+
+    if (mclkFs < SPDIF_BMC_FS || (mclkFs % SPDIF_BMC_FS) != 0 || (mclkFs / SPDIF_BMC_FS) > 256) {
+        DbgPrint("csaudiork3x: SPDIF mclk-fs %u is not a multiple of %u\n", mclkFs, SPDIF_BMC_FS);
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    DbgPrint("csaudiork3x: SPDIF TX, mclk-fs %u, bit clock = mclk / %u\n", mclkFs, mclkFs / SPDIF_BMC_FS);
+
+    // Stopped, no DMA request, no interrupt.
+    i2s_update32(SPDIF_XFER, SPDIF_XFER_TXS, 0);
+    i2s_write32(SPDIF_DMACR, SPDIF_DMACR_TDL(SPDIF_TX_DMA_LEVEL));
+    i2s_write32(SPDIF_INTCR, 0);
+
+    // L-PCM: every sample valid (validity bits 0), the channel status above.
+    for (UINT32 i = 0; i < 12; i++) {
+        i2s_write32(SPDIF_VLDFR(i), 0);
+    }
+    i2s_update32(SPDIF_CFGR, SPDIF_CFGR_VFE, 0);
+    i2s_write32(SPDIF_CHNSR(0), SPDIF_CHNSR0_VALUE);
+    i2s_write32(SPDIF_CHNSR(1), SPDIF_CHNSR1_VALUE);
+    i2s_write32(SPDIF_CHNSR(2), SPDIF_CHNSR2_VALUE);
+    i2s_update32(SPDIF_CFGR, SPDIF_CFGR_CSE, SPDIF_CFGR_CSE);
+
+    // Clear the transmit logic, then the clock divider and the sample layout.
+    i2s_update32(SPDIF_CFGR, SPDIF_CFGR_CLR, SPDIF_CFGR_CLR);
+    KeStallExecutionProcessor(1);
+    i2s_update32(SPDIF_CFGR,
+        SPDIF_CFGR_CLK_DIV_MASK | SPDIF_CFGR_HALFWORD | SPDIF_CFGR_VDW_MASK | SPDIF_CFGR_ADJ_LEFT,
+        SPDIF_CFGR_CLK_DIV(mclkFs / SPDIF_BMC_FS) | SPDIF_CFGR_HALFWORD | SPDIF_CFGR_VDW_24 | SPDIF_CFGR_ADJ_LEFT);
+
+    return STATUS_SUCCESS;
+}
+
+void CCsAudioRk3xHW::spdif_deinit() {
+    i2s_update32(SPDIF_DMACR, SPDIF_DMACR_TDE, 0);
+    i2s_update32(SPDIF_XFER, SPDIF_XFER_TXS, 0);
+}
+
+void CCsAudioRk3xHW::spdif_play() {
+    // DMA request, then transmit (rk_spdif_trigger).
+    i2s_update32(SPDIF_DMACR, SPDIF_DMACR_TDE | SPDIF_DMACR_TDL_MASK,
+        SPDIF_DMACR_TDE | SPDIF_DMACR_TDL(SPDIF_TX_DMA_LEVEL));
+    i2s_update32(SPDIF_XFER, SPDIF_XFER_TXS, SPDIF_XFER_TXS);
+}
+
+void CCsAudioRk3xHW::spdif_stop() {
+    i2s_update32(SPDIF_DMACR, SPDIF_DMACR_TDE, 0);
+    i2s_update32(SPDIF_XFER, SPDIF_XFER_TXS, 0);
+
+    // Drop what is left in the FIFO, so the next stream starts on a frame
+    // boundary (Linux does this in the next hw_params).
+    i2s_update32(SPDIF_CFGR, SPDIF_CFGR_CLR, SPDIF_CFGR_CLR);
+    KeStallExecutionProcessor(1);
+}
+#endif
+
+#if USERKHW
 //
 // Diagnostics: the counters above, into this audio device's Device
 // Parameters key (HKLM\SYSTEM\CurrentControlSet\Enum\CSAUDIO\RK&CLTR\<n>).
@@ -810,6 +943,7 @@ void CCsAudioRk3xHW::diag_save() {
     diag_put(key, L"DiagMmio", this->m_MMIO.PhysAddr.LowPart);
     diag_put(key, L"DiagIsSai", this->isSai);
     diag_put(key, L"DiagIsJack", this->isJack);
+    diag_put(key, L"DiagIsSpdif", this->isSpdif);
     diag_put(key, L"DiagInitCalls", this->initCalls);
     diag_put(key, L"DiagTxRoute", this->rkTPLG.i2s_tx_route);
     diag_put(key, L"DiagDmaTx", this->rkTPLG.tx);
@@ -847,6 +981,19 @@ void CCsAudioRk3xHW::diag_save() {
             RtlStringCchPrintfW(name, ARRAYSIZE(name), L"Ev%s%sLast", dir ? L"In" : L"Out", evNames[e]);
             diag_put(key, name, this->evLast[dir][e]);
         }
+    }
+
+    if (this->isSpdif) {
+        // SPDIF registers as this driver sees them.  SDBLR is the number of
+        // words in the transmit FIFO: it moves while a stream plays.
+        diag_put(key, L"SpdifCfgr", i2s_read32(SPDIF_CFGR));
+        diag_put(key, L"SpdifDmacr", i2s_read32(SPDIF_DMACR));
+        diag_put(key, L"SpdifXfer", i2s_read32(SPDIF_XFER));
+        diag_put(key, L"SpdifSdblr", i2s_read32(SPDIF_SDBLR));
+        diag_put(key, L"SpdifChnsr0", i2s_read32(SPDIF_CHNSR(0)));
+        diag_put(key, L"SpdifChnsr1", i2s_read32(SPDIF_CHNSR(1)));
+        ZwClose(key);
+        return;
     }
 
     // SAI registers as this driver sees them.

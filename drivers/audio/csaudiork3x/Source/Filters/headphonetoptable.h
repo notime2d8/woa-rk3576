@@ -37,10 +37,7 @@ PKSDATARANGE HeadphoneTopoPinDataRangePointersBridge[] =
 };
 
 //=============================================================================
-static
-PCPIN_DESCRIPTOR HeadphoneTopoMiniportPins[] =
-{
-  // KSPIN_TOPO_WAVEOUT_SOURCE
+static constexpr PCPIN_DESCRIPTOR HeadphoneTopoWavePin =
   {
     0,
     0,
@@ -59,8 +56,11 @@ PCPIN_DESCRIPTOR HeadphoneTopoMiniportPins[] =
       NULL,                                             // Name
       0                                                 // Reserved
     }
-  },
-  // KSPIN_TOPO_LINEOUT_DEST
+  };
+
+static constexpr PCPIN_DESCRIPTOR RenderTopoDestinationPin(const GUID* category)
+{
+  return PCPIN_DESCRIPTOR
   {
     0,
     0,
@@ -75,11 +75,23 @@ PCPIN_DESCRIPTOR HeadphoneTopoMiniportPins[] =
       HeadphoneTopoPinDataRangePointersBridge,            // DataRanges
       KSPIN_DATAFLOW_OUT,                               // DataFlow
       KSPIN_COMMUNICATION_NONE,                         // Communication
-      &KSNODETYPE_HEADPHONES,                              // Category
+      category,                                         // Category
       NULL,                                             // Name
       0                                                 // Reserved
     }
-  }
+  };
+}
+
+static PCPIN_DESCRIPTOR HeadphoneTopoMiniportPins[] =
+{
+  HeadphoneTopoWavePin,
+  RenderTopoDestinationPin(&KSNODETYPE_HEADPHONES),
+};
+
+static PCPIN_DESCRIPTOR SpeakerSaiTopoMiniportPins[] =
+{
+  HeadphoneTopoWavePin,
+  RenderTopoDestinationPin(&KSNODETYPE_SPEAKER),
 };
 
 //=============================================================================
@@ -196,8 +208,8 @@ PCFILTER_DESCRIPTOR HeadphoneSaiTopoMiniportFilterDescriptor =
   0,                                            // Version
   &AutomationHeadphoneSaiTopoFilter,            // AutomationTable
   sizeof(PCPIN_DESCRIPTOR),                     // PinSize
-  SIZEOF_ARRAY(HeadphoneTopoMiniportPins),      // PinCount
-  HeadphoneTopoMiniportPins,                    // Pins
+  SIZEOF_ARRAY(SpeakerSaiTopoMiniportPins),      // PinCount
+  SpeakerSaiTopoMiniportPins,                    // Pins
   sizeof(PCNODE_DESCRIPTOR),                    // NodeSize
   0,                                            // NodeCount
   NULL,                                         // Nodes

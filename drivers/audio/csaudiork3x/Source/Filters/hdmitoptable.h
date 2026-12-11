@@ -149,4 +149,63 @@ PCFILTER_DESCRIPTOR HdmiTopoMiniportFilterDescriptor =
   NULL                                          // Categories
 };
 
+//=============================================================================
+//
+// The HDMI topology with presence (HdmiMiniports): the same pins and
+// connection, a jack description whose IsConnected comes from the display
+// driver that owns the HDMI controller, and KSEVENT_PINCAPS_JACKINFOCHANGE,
+// which the driver raises on the bridge pin when that changes.  The
+// endpoint builder listens for it and marks the endpoint active or
+// unplugged.
+//
+static
+PCPROPERTY_ITEM PropertiesHdmiJackTopoFilter[] =
+{
+    {
+        &KSPROPSETID_Jack,
+        KSPROPERTY_JACK_DESCRIPTION,
+        KSPROPERTY_TYPE_GET |
+        KSPROPERTY_TYPE_BASICSUPPORT,
+        PropertyHandler_HdmiJackTopoFilter
+    },
+    {
+        &KSPROPSETID_Jack,
+        KSPROPERTY_JACK_DESCRIPTION2,
+        KSPROPERTY_TYPE_GET |
+        KSPROPERTY_TYPE_BASICSUPPORT,
+        PropertyHandler_HdmiJackTopoFilter
+    }
+};
+
+static
+PCEVENT_ITEM HdmiJackInfoChangeEvent[] =
+{
+    {
+        &KSEVENTSETID_PinCapsChange,
+        KSEVENT_PINCAPS_JACKINFOCHANGE,
+        KSEVENT_TYPE_ENABLE | KSEVENT_TYPE_BASICSUPPORT,
+        EventHandler_HdmiJack
+    }
+};
+
+DEFINE_PCAUTOMATION_TABLE_PROP_EVENT(AutomationHdmiJackTopoFilter,
+    PropertiesHdmiJackTopoFilter, HdmiJackInfoChangeEvent);
+
+static
+PCFILTER_DESCRIPTOR HdmiJackTopoMiniportFilterDescriptor =
+{
+  0,                                            // Version
+  &AutomationHdmiJackTopoFilter,                // AutomationTable
+  sizeof(PCPIN_DESCRIPTOR),                     // PinSize
+  SIZEOF_ARRAY(HdmiTopoMiniportPins),           // PinCount
+  HdmiTopoMiniportPins,                         // Pins
+  sizeof(PCNODE_DESCRIPTOR),                    // NodeSize
+  0,                                            // NodeCount
+  NULL,                                         // Nodes
+  SIZEOF_ARRAY(HdmiTopoMiniportConnections),    // ConnectionCount
+  HdmiTopoMiniportConnections,                  // Connections
+  0,                                            // CategoryCount
+  NULL                                          // Categories
+};
+
 #endif // _CSAUDIORK3X_HDMITOPTABLE_H_

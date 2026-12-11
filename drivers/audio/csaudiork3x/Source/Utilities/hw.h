@@ -21,7 +21,20 @@ typedef enum {
     CSAudioEndpointTypeSpeaker,
     CSAudioEndpointTypeHeadphone,
     CSAudioEndpointTypeMicArray,
-    CSAudioEndpointTypeMicJack
+    CSAudioEndpointTypeMicJack,
+    //
+    // HDMI: sent by the display driver that owns the HDMI controller
+    // (wddm-mali-g52 maliwddm, HdmiAudioJack), with CSAudioEndpointJackState:
+    // HDMI can carry audio now (1: a monitor with HDMI audio is there and
+    // driven) or not (0).  Appended, so the values above keep their numbers.
+    //
+    CSAudioEndpointTypeHdmi,
+    //
+    // DisplayPort (USB-C Alt Mode): the same report for the "dp" topology,
+    // sent by the same display driver when a DisplayPort sink with audio is
+    // driven.  Appended.
+    //
+    CSAudioEndpointTypeDp
 } CSAudioEndpointType;
 
 typedef enum {
@@ -64,6 +77,7 @@ typedef struct CSAUDIOARG {
 #if USERKHW
 #include "rk3x.h"
 #include "sai.h"
+#include "spdif.h"
 #include <pl330dma.h>
 
 union baseaddr {
@@ -138,6 +152,11 @@ public:
     // KSEVENT_PINCAPS_JACKINFOCHANGE on its bridge pin.  Until the codec
     // reports, the jack reads as plugged, as it always did.
     //
+    // On the "hdmi" topology the same jack is the HDMI endpoint's, reported
+    // by the display driver as CSAudioEndpointTypeHdmi, and on the "dp"
+    // topology the DisplayPort endpoint's (CSAudioEndpointTypeDp); each
+    // instance takes only its own topology's reports.
+    //
     void jack_register(_In_ PPORTEVENTS portEvents, _In_ ULONG pinId);
     void jack_unregister(_In_ PPORTEVENTS portEvents);
     BOOLEAN jack_connected();
@@ -177,7 +196,10 @@ protected:
 public:
     RK_TPLG rkTPLG;
     BOOLEAN isJack;
+    BOOLEAN isHdmi;     // the "hdmi" topology: jack from the display driver
     BOOLEAN isSai;      // RK3576 SAI instead of the RK3588 I2S/TDM block
+    BOOLEAN isDp;       // the "dp" topology: jack from the display driver, as HDMI
+    BOOLEAN isSpdif;    // Rockchip SPDIF transmitter (RK3576 spdif_tx3 into DP)
     PDEVICE_OBJECT diagPdo;     // set by CAdapterCommon::Init; NULL = no diag
     void diag_event(BOOLEAN capture, ULONG id, ULONG value);
 
@@ -205,6 +227,12 @@ protected:
     void sai_play(eDeviceType deviceType);
     void sai_stop(eDeviceType deviceType);
     BOOLEAN sai_irq();
+
+    // SPDIF transmitter (RK3576 spdif_tx3), hw.cpp
+    NTSTATUS spdif_init();
+    void spdif_deinit();
+    void spdif_play();
+    void spdif_stop();
 #endif
 
 public:

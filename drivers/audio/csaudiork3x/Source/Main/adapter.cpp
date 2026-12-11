@@ -456,19 +456,26 @@ InstallAllRenderFilters(
 {
     NTSTATUS            ntStatus;
     PENDPOINT_MINIPAIR* ppAeMiniports   = g_RenderEndpoints;
+    ULONG renderCount = g_cRenderEndpoints;
 
     BOOLEAN isJack = FALSE;
     char *topologyName = _pAdapterCommon->GetTopology(&isJack);
     if (strcmp(topologyName, "hdmi") == 0) {
         ppAeMiniports = g_RenderHDMIEndpoints;
+        renderCount = SIZEOF_ARRAY(g_RenderHDMIEndpoints);
+    } else if (strcmp(topologyName, "dp") == 0) {
+        // DisplayPort: the HDMI endpoint under its own names.
+        ppAeMiniports = g_RenderDpEndpoints;
+        renderCount = SIZEOF_ARRAY(g_RenderDpEndpoints);
     } else if (isJack && _pAdapterCommon->IsSai()) {
         // RK3576: 24 in 32-bit, as the SAI is run (hdmiwavtable.h).
         ppAeMiniports = g_RenderSaiJackEndpoints;
+        renderCount = SIZEOF_ARRAY(g_RenderSaiJackEndpoints);
     }
     
     PAGED_CODE();
 
-    for(ULONG i = 0; i < g_cRenderEndpoints; ++i, ++ppAeMiniports)
+    for(ULONG i = 0; i < renderCount; ++i, ++ppAeMiniports)
     {
         ntStatus = InstallEndpointRenderFilters(_pDeviceObject, _pIrp, _pAdapterCommon, *ppAeMiniports);
         IF_FAILED_JUMP(ntStatus, Exit);
