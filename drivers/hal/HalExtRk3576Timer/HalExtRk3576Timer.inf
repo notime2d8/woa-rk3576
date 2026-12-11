@@ -1,0 +1,57 @@
+;
+; HalExtRk3576Timer.inf - RK3576 always-on timer HAL extension (test-signed)
+;
+; Installs on the firmware's ACPI\RKCP0A40 placeholder device. The only
+; effect of the install is the OSExtensionDatabase entry below, which tells
+; winload to load HalExtRk3576Timer.dll for the CSRT resource group
+; VEN_RKCP&DEV_0A40. The firmware publishes that group only while
+; "CPU Idle States" is set to "Core power-down" in UEFI setup, so the
+; extension is not loaded with the option off.
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Computer
+ClassGuid   = {4d36e966-e325-11ce-bfc1-08002be10318}
+Provider    = %ManufacturerName%
+DriverVer   = 11/28/2026,1.0.0.1
+CatalogFile = HalExtRk3576Timer.cat
+PnpLockdown = 1
+
+[ControlFlags]
+ExcludeFromSelect = *
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+HalExtRk3576Timer.dll = 1
+
+[Manufacturer]
+%ManufacturerName% = Standard, NTARM64
+
+[Standard.NTARM64]
+%DeviceDesc% = RkTimer_Install, ACPI\RKCP0A40
+
+[RkTimer_Install.NT]
+CopyFiles = RkTimer_CopyFiles
+AddReg    = RkTimer_AddReg
+
+[RkTimer_CopyFiles]
+HalExtRk3576Timer.dll,,,0x00001000
+
+[RkTimer_AddReg]
+HKLM, "%OSEDB%\VEN_RKCP&DEV_0A40", "HALExtension", 0x00000000, "%13%\HalExtRk3576Timer.dll"
+
+[RkTimer_Install.NT.Services]
+AddService = , %SPSVCINST_ASSOCSERVICE%
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+OSEDB            = "SYSTEM\CurrentControlSet\Control\OSExtensionDatabase"
+ManufacturerName = "RG Vita Pro test"
+DiskName         = "RK3576 timer HAL extension"
+DeviceDesc       = "RK3576 always-on timer (HAL extension)"
