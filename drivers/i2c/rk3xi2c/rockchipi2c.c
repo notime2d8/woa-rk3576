@@ -444,6 +444,25 @@ NTSTATUS i2c_xfer(PRK3XI2C_CONTEXT pDevice,
 			&descriptor,
 			&mdlChain);
 
+		//
+		// Map every buffer of this transfer here, at PASSIVE_LEVEL. The
+		// interrupt handler moves the bytes through MdlChainGetByte and
+		// MdlChainSetByte, and MmGetSystemAddressForMdlSafe maps an MDL on
+		// its first use. Mapping reserves system PTEs, which is not allowed
+		// above DISPATCH_LEVEL: done from the ISR it corrupts the system
+		// address-space bitmap (bugcheck 0x1A, parameter 0x5100). Once the
+		// MDL is mapped, the call in the ISR only returns the address.
+		//
+		for (PMDL mdl = mdlChain; mdl != NULL; mdl = mdl->Next) {
+			if (MmGetSystemAddressForMdlSafe(mdl,
+				NormalPagePriority | MdlMappingNoExecute) == NULL) {
+				status = STATUS_INSUFFICIENT_RESOURCES;
+				break;
+			}
+		}
+		if (!NT_SUCCESS(status))
+			break;
+
 		status = i2c_xfer_single(pDevice, pTarget, descriptor, mdlChain);
 		if (!NT_SUCCESS(status))
 			break;

@@ -254,6 +254,9 @@ Status
 	PRK3XI2C_CONTEXT pDevice = GetDeviceContext(FxDevice);
 	if (pDevice->MMIOAddress) {
 		MmUnmapIoSpace(pDevice->MMIOAddress, pDevice->MMIOSize);
+		// A later start that fails before mapping must not unmap this again.
+		pDevice->MMIOAddress = NULL;
+		pDevice->MMIOSize = 0;
 	}
 
 	return status;
