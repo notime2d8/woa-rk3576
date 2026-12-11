@@ -1,0 +1,86 @@
+;
+; vitacpufreq.inf - RG Vita Pro CPU frequency and voltage scaling
+;
+; SPDX-License-Identifier: BSD-2-Clause-Patent
+;
+; Binds ACPI\RKCP0CF1, which only the DVFS test firmware publishes
+; (CpuFreq.asl). Optional settings, all REG_DWORD, under
+; HKLM\SYSTEM\CurrentControlSet\Services\vitacpufreq\Parameters:
+;   Disable (0)  PeriodMs (40)  TargetLoad (70)  JumpLoad (85)  DownTicks (3)
+;   MarginMv (0)  MinMhz (408)  MaxMhzLittle / MaxMhzBig (0 = automatic)
+; 1.0.0.2: no operating point above 1800 MHz (the Vita Pro maximum); MinMhz
+;   and MaxMhzLittle / MaxMhzBig accept at most 1800.
+;   ThermalWarmC (85)  ThermalHotC (95)  ThermalReleaseC (80)
+; 1.0.0.3: StandbyPark (1): while the display is off, both clusters are held
+;   at ParkMhzLittle (1800) / ParkMhzBig (1800) with no clock or rail change.
+;   The previous start's log is kept as %SystemRoot%\VitaCpuFreq.prev.log.
+; 1.0.0.4: the voltages are Android's for the RG Vita Pro (712.5 mV to 1416 MHz,
+;   then 750 / 812.5 mV A53 and 725 / 775 mV A72 at 1608 / 1800 MHz); MarginMv
+;   now defaults to 0.
+; 1.0.0.11: a device interface with IOCTL_VITACPUFREQ_STATUS (vitacpufreqctl.h): speeds, loads, rails and
+;           temperature now, for VitaControl; the GPU's busy time is sampled whether or not GpuMaxMhz is set.
+; 1.0.0.10: the GPU's heat cap stops at 700 MHz from 82 C and at 600 MHz from 85 C (300 only above 95 C).
+; 1.0.0.9: the busy-time callback object is permanent (1.0.0.8 got no answer); the GPU is handed back at
+;          700 MHz at least.
+; 1.0.0.8: GpuScale (1): the GPU's speed follows its load between GpuMinMhz (300) and GpuMaxMhz,
+;          with the busy time the Mali driver (7.11.47.2759 and later) gives; 0 or no answer: GpuMaxMhz.
+; 1.0.0.7: the GPU's heat cap comes down a point every 2 s from 82 C (before the CPU's 85 C cap)
+;          and back up a point every 10 s below 80 C; stopping hands the GPU back at 700 MHz for 702.
+; 1.0.0.6: GpuMaxMhz (0 = leave the GPU alone): 300 to 900, the GPU's clock (SCMI)
+;          and its rail (RK806 BUCK5) as Android sets them; 300 when hot.
+; 1.0.0.5: HighSpeeds (0): with 1, MaxMhzLittle may be 2016 and MaxMhzBig 2016
+;   or 2208 (875 mV A53; 837.5 / 900 mV A72, Android's values). Without it the
+;   top stays 1800 MHz whatever the two values say. These run hotter.
+; A missing or out-of-range value means the default. Restart to apply.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+CatalogFile = vitacpufreq.cat
+DriverVer   = ; set at build
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+vitacpufreq.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard, NTARM64.10.0...16299
+
+[Standard.NTARM64.10.0...16299]
+%DeviceDesc% = CpuFreq_Inst, ACPI\RKCP0CF1
+
+[CpuFreq_Inst.NT]
+CopyFiles = CpuFreq_Files
+
+[CpuFreq_Files]
+vitacpufreq.sys
+
+[CpuFreq_Inst.NT.Services]
+AddService = vitacpufreq, 0x00000002, CpuFreq_Service
+
+[CpuFreq_Service]
+DisplayName   = %ServiceDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\vitacpufreq.sys
+
+[CpuFreq_Inst.NT.Wdf]
+KmdfService = vitacpufreq, CpuFreq_Wdf
+
+[CpuFreq_Wdf]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+ProviderName = "RG Vita Pro"
+DiskName     = "RG Vita Pro CPU frequency scaling"
+DeviceDesc   = "RG Vita Pro CPU Frequency and Voltage Scaling"
+ServiceDesc  = "RG Vita Pro CPU frequency and voltage scaling"
