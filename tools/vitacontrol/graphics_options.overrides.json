@@ -1,0 +1,35 @@
+{
+  "PANVK_V7_LINK_VARYINGS": {
+    "label": "Faster Direct3D 9 games",
+    "help": "Speeds up Direct3D 9 games, which run through DXVK, by not computing vertex outputs that the pixel shader never reads. Measured at about twice the speed in a Direct3D 9 test. On by default from Mali 7.11.47.2778; turn it off for one game if its picture is wrong."
+  },
+  "PANVK_SUBMIT_MERGE": {
+    "label": "Send GPU work in larger batches",
+    "help": "Sends a frame's GPU work in fewer, larger batches. Faster in long sessions, but it can cause a slow stretch after loading: one benchmark scene ran much slower.",
+    "choices": {
+      "0": "Off",
+      "1": "Pair",
+      "2": "Group"
+    }
+  },
+  "PANVK_VARYING_REUSE": {
+    "help": "Reuses vertex output memory to cut memory use in heavy scenes. It can cause a slow stretch after loading: one benchmark ran much slower."
+  },
+  "PANVK_VARYING_KEEP_MB": {
+    "step": 16
+  },
+  "PANVK_POLY_HEAP_MB": {
+    "step": 8
+  },
+  "MESA_WSI_WIN32_PACING": {
+    "choices": {
+      "strict": "Always wait for the compositor"
+    }
+  },
+  "MALIKM_TILER_HEAP_MB": {
+    "step": 16
+  },
+  "PANVK_VARYING_IDLE_MS": {
+    "step": 500
+  }
+}

@@ -1,0 +1,497 @@
+[
+  {
+    "name": "PANVK_V7_LINK_VARYINGS",
+    "label": "Drop unused vertex outputs",
+    "help": "Removes the vertex shader outputs that the pixel shader never reads. Faster in Direct3D 9 games through DXVK. On by default from Mali 7.11.47.2778.",
+    "type": "bool",
+    "default": "1",
+    "drivers": [
+      "vulkan"
+    ],
+    "risk": "safe",
+    "needs": "Mali 7.11.47.2778 for on by default"
+  },
+  {
+    "name": "PANVK_SUBMIT_MERGE",
+    "label": "Merge GPU submissions",
+    "help": "Sends several pieces of a frame to the GPU in one go. Fewer trips to the kernel, but one benchmark scene ran much slower.",
+    "type": "choice",
+    "default": "0",
+    "choices": [
+      {
+        "value": "0",
+        "label": "Off (one render per chain)"
+      },
+      {
+        "value": "1",
+        "label": "Per batch"
+      },
+      {
+        "value": "2",
+        "label": "Per queue submit"
+      }
+    ],
+    "drivers": [
+      "vulkan"
+    ],
+    "risk": "experimental",
+    "needs": "Vulkan driver built from vita-2713 or later"
+  },
+  {
+    "name": "PANVK_VARYING_REUSE",
+    "label": "Reuse vertex output memory",
+    "help": "Uses the same GPU memory again for the vertex outputs of later batches. Saves memory, but one benchmark ran much slower.",
+    "type": "choice",
+    "default": "0",
+    "choices": [
+      {
+        "value": "0",
+        "label": "Off"
+      },
+      {
+        "value": "1",
+        "label": "Within a command buffer"
+      },
+      {
+        "value": "2",
+        "label": "Across the whole device"
+      }
+    ],
+    "drivers": [
+      "vulkan"
+    ],
+    "risk": "experimental",
+    "needs": "Vulkan driver built from vita-2713 or later"
+  },
+  {
+    "name": "PANVK_VARYING_KEEP_MB",
+    "label": "Vertex output memory kept (MB)",
+    "help": "The most freed vertex output memory the driver keeps for later frames; memory it has not reused for the time below is given back sooner. Lower it if a 32-bit game runs out of memory.",
+    "type": "number",
+    "min": 16,
+    "max": 2048,
+    "default": "384",
+    "drivers": [
+      "vulkan"
+    ],
+    "risk": "safe",
+    "needs": "Vulkan driver built from vita-2713 or later"
+  },
+  {
+    "name": "PANVK_VARYING_IDLE_MS",
+    "label": "Vertex output memory idle time (ms)",
+    "help": "Kept vertex output memory that no frame has used for this long is given back, so a game keeps what it needs every frame and idle memory is freed. 0 keeps it up to the size above. 2000 by default (Mali 7.11.47.2818).",
+    "type": "number",
+    "min": 0,
+    "max": 60000,
+    "default": "2000",
+    "drivers": [
+      "vulkan"
+    ],
+    "risk": "safe",
+    "needs": "Mali 7.11.47.2818 or later"
+  },
+  {
+    "name": "PANVK_POLY_HEAP_MB",
+    "label": "Geometry heap size (MB)",
+    "help": "Size of the GPU heap that holds the output of geometry shaders, tessellation and indirect draws. Too small and batches are split or draws dropped.",
+    "type": "number",
+    "min": 8,
+    "max": 256,
+    "default": "128",
+    "drivers": [
+      "vulkan"
+    ],
+    "risk": "experimental",
+    "needs": "Vulkan driver built from vita-2713 or later"
+  },
+  {
+    "name": "MALIKM_TILER_HEAP_MB",
+    "label": "OpenGL tiler memory (MB)",
+    "help": "GPU memory that sorts an OpenGL frame's triangles into screen tiles; it cannot grow while a game runs. 128 by default (Mali 7.11.47.2773). Too small and frames with much geometry are lost: the window stays black or shows old memory, while the frame counter still runs. Raise it for a game that does that; lower it only to save memory.",
+    "type": "number",
+    "min": 32,
+    "max": 512,
+    "default": "128",
+    "drivers": [
+      "opengl"
+    ],
+    "risk": "safe",
+    "needs": "Mali 7.11.47.2773 or later"
+  },
+  {
+    "name": "MALIKM_SLOT_OVERLAP",
+    "label": "OpenGL frames side by side",
+    "help": "Lets the GPU start an OpenGL frame's geometry while the previous frame is still being drawn, with a second tiler memory block. Off by default (Mali 7.11.47.2802). May help games that draw each frame in many passes, such as Heaven. Turn it off if a game flickers, shows broken frames or stops.",
+    "type": "bool",
+    "default": "0",
+    "drivers": [
+      "opengl"
+    ],
+    "risk": "experimental",
+    "needs": "Mali 7.11.47.2802 or later"
+  },
+  {
+    "name": "MALIKM_TILER_HEAP2_MB",
+    "label": "Second OpenGL tiler memory (MB)",
+    "help": "Size of the second tiler memory block used by OpenGL frames side by side. Same as OpenGL tiler memory by default. Lower it to save memory in 32-bit games (Mali 7.11.47.2802).",
+    "type": "choice",
+    "default": "",
+    "choices": [
+      {
+        "value": "",
+        "label": "Same as tiler memory"
+      },
+      {
+        "value": "64",
+        "label": "64 MB"
+      },
+      {
+        "value": "128",
+        "label": "128 MB"
+      },
+      {
+        "value": "256",
+        "label": "256 MB"
+      }
+    ],
+    "drivers": [
+      "opengl"
+    ],
+    "risk": "experimental",
+    "needs": "Mali 7.11.47.2802 or later"
+  },
+  {
+    "name": "PAN_GS",
+    "label": "Geometry shaders (OpenGL, Direct3D)",
+    "help": "Runs geometry shaders and stream output in OpenGL and Direct3D 10 and 11 programs; Vulkan always has them. On by default from Mali 7.11.47.2787. Turn it off for one program that draws wrongly or crashes with it: OpenGL then reports a lower version and Direct3D refuses geometry shaders, so the program may take another path.",
+    "type": "bool",
+    "default": "1",
+    "drivers": [
+      "opengl",
+      "d3d"
+    ],
+    "risk": "safe",
+    "needs": "Mali 7.11.47.2787 or later"
+  },
+  {
+    "name": "MESA_WSI_WIN32_ASYNC_PRESENT",
+    "label": "Present frames on a separate thread",
+    "help": "Copies each finished frame to the window on a thread of its own, so the game does not wait for the copy. On is right, and is the default from Mali 7.11.47.2744. Turn it off for one game only if its picture stutters, tears or shows old frames.",
+    "type": "bool",
+    "default": "1",
+    "drivers": [
+      "vulkan"
+    ],
+    "risk": "safe",
+    "needs": "Mali 7.11.47.2744 or later"
+  },
+  {
+    "name": "MALIKM_DXGI_PRESENT",
+    "label": "Fast frames (no CPU copy)",
+    "help": "Shows frames through Windows without a CPU copy (11 to 13 ms a 1080p frame), in Vulkan and OpenGL programs and DXVK games. On by default (OpenGL from Mali 7.11.47.2772); OpenGL programs that Windows scales keep the CPU copy. Turn it off for one game if its window is black, cropped, shows old frames, or the game no longer starts.",
+    "type": "choice",
+    "default": "auto",
+    "choices": [
+      {
+        "value": "auto",
+        "label": "On"
+      },
+      {
+        "value": "0",
+        "label": "Off"
+      }
+    ],
+    "drivers": [
+      "vulkan",
+      "opengl"
+    ],
+    "risk": "safe",
+    "needs": "Mali 7.11.47.2769 or later"
+  },
+  {
+    "name": "MESA_WSI_WIN32_PACING",
+    "label": "Frame pacing (V-Sync modes)",
+    "help": "How frames are held back to the display rate in V-Sync modes. A number from 10 to 1000 is also accepted as a frame rate cap.",
+    "type": "choice",
+    "default": "timer",
+    "choices": [
+      {
+        "value": "timer",
+        "label": "Timer at the display rate"
+      },
+      {
+        "value": "dwm",
+        "label": "Wait for the compositor"
+      },
+      {
+        "value": "strict",
+        "label": "Every frame waits for the compositor"
+      },
+      {
+        "value": "30",
+        "label": "Cap at 30 frames a second"
+      },
+      {
+        "value": "45",
+        "label": "Cap at 45 frames a second"
+      },
+      {
+        "value": "0",
+        "label": "Off (as fast as possible)"
+      }
+    ],
+    "drivers": [
+      "vulkan"
+    ],
+    "risk": "safe",
+    "needs": "Vulkan driver built from vita-2713 or later"
+  },
+  {
+    "name": "GALLIUM_DRIVER",
+    "label": "OpenGL renderer",
+    "help": "Which renderer draws OpenGL. Zink runs OpenGL on top of the Vulkan driver; software is very slow. Direct3D games are not affected.",
+    "type": "choice",
+    "default": "",
+    "choices": [
+      {
+        "value": "",
+        "label": "Automatic (Mali)"
+      },
+      {
+        "value": "panfrost",
+        "label": "Mali (Panfrost)"
+      },
+      {
+        "value": "zink",
+        "label": "Zink (OpenGL on Vulkan)"
+      },
+      {
+        "value": "softpipe",
+        "label": "Software (CPU)"
+      }
+    ],
+    "drivers": [
+      "opengl"
+    ],
+    "risk": "experimental",
+    "needs": "OpenGL driver built from branch agent-gl or later; Zink needs an OpenGL build that includes Zink"
+  },
+  {
+    "name": "MESA_GL_VERSION_OVERRIDE",
+    "label": "Report another OpenGL version",
+    "help": "Makes the driver claim an OpenGL version it does not fully support. Programs may then use features that are missing.",
+    "type": "choice",
+    "default": "",
+    "choices": [
+      {
+        "value": "",
+        "label": "The driver's own version"
+      },
+      {
+        "value": "3.3",
+        "label": "3.3 core"
+      },
+      {
+        "value": "3.3COMPAT",
+        "label": "3.3 compatibility"
+      },
+      {
+        "value": "4.3",
+        "label": "4.3 core"
+      },
+      {
+        "value": "4.3COMPAT",
+        "label": "4.3 compatibility"
+      },
+      {
+        "value": "4.6COMPAT",
+        "label": "4.6 compatibility"
+      }
+    ],
+    "drivers": [
+      "opengl"
+    ],
+    "risk": "experimental",
+    "needs": "OpenGL driver built from branch agent-gl or later"
+  },
+  {
+    "name": "PANVK_MALISX2_DRAWRUN",
+    "label": "ARMSX2 combined draw calls",
+    "help": "Lets ARMSX2 send Vulkan draw calls and their state changes together to reduce CPU overhead. On for ARMSX2 by default. Off makes it send separate calls.",
+    "type": "choice",
+    "default": "",
+    "choices": [
+      {
+        "value": "",
+        "label": "Default"
+      },
+      {
+        "value": "1",
+        "label": "On"
+      },
+      {
+        "value": "0",
+        "label": "Off"
+      }
+    ],
+    "drivers": [
+      "vulkan"
+    ],
+    "risk": "experimental",
+    "needs": "Mali 7.11.47.2750 or later"
+  },
+  {
+    "name": "PANVK_MEDIUMP",
+    "label": "16-bit shader maths (experimental)",
+    "help": "Off by default. Lets shader maths that the game marks as low precision run in 16 bits instead of 32. It may speed up games, but it can change image quality: banding, blocky shadows or slightly wrong colours. Try it per game and compare.",
+    "type": "choice",
+    "default": "",
+    "choices": [
+      {
+        "value": "",
+        "label": "Default"
+      },
+      {
+        "value": "1",
+        "label": "On"
+      },
+      {
+        "value": "0",
+        "label": "Off"
+      }
+    ],
+    "drivers": [
+      "vulkan"
+    ],
+    "risk": "experimental",
+    "needs": "Mali 7.11.47.2751 or later"
+  },
+  {
+    "name": "PANVK_POLY_HEAP_PREFLIGHT",
+    "label": "Large draw splitting (experimental)",
+    "help": "Off by default. Splits very large indexed draws so that they fit the GPU's geometry heap (Geometry heap size), checking each one on the GPU before it is drawn. A draw that cannot fit even on its own fails cleanly (the game gets a lost-device error) instead of being sent to the GPU. Costs a little time per large draw.",
+    "type": "choice",
+    "default": "",
+    "choices": [
+      {
+        "value": "",
+        "label": "Default"
+      },
+      {
+        "value": "1",
+        "label": "On"
+      },
+      {
+        "value": "0",
+        "label": "Off"
+      }
+    ],
+    "drivers": [
+      "vulkan"
+    ],
+    "risk": "experimental",
+    "needs": "Mali 7.11.47.2751 or later"
+  },
+  {
+    "name": "PANVK_V7_FLOAT16",
+    "label": "16-bit float shaders (experimental)",
+    "help": "Off by default. Tells games that the GPU runs shaders written with 16-bit floating-point numbers (the Vulkan shaderFloat16 feature). A game or emulator that checks for it may then use 16-bit maths, which can be faster, but the driver's 16-bit shader path is new on this GPU: wrong colours, missing objects or a crash are possible. Try it per game. Unlike 16-bit shader maths, this does not change shaders that the game wrote for 32 bits.",
+    "type": "choice",
+    "default": "",
+    "choices": [
+      {
+        "value": "",
+        "label": "Default"
+      },
+      {
+        "value": "1",
+        "label": "On"
+      },
+      {
+        "value": "0",
+        "label": "Off"
+      }
+    ],
+    "drivers": [
+      "vulkan"
+    ],
+    "risk": "experimental",
+    "needs": "Mali 7.11.47.2752 or later"
+  },
+  {
+    "name": "D3D10UMD_FAST_CLEAR",
+    "label": "Direct3D fast clears",
+    "help": "Clears a whole render target in the GPU's tile memory instead of drawing a quad over it, so the next pass does not first read the old picture back. On by default (Mali 7.11.47.2804); cuts the desktop's GPU work, most at 4K. Turn it off for a program whose colours or clears look wrong.",
+    "type": "bool",
+    "default": "1",
+    "drivers": [
+      "d3d"
+    ],
+    "risk": "safe",
+    "needs": "Mali 7.11.47.2804 or later"
+  },
+  {
+    "name": "D3D10UMD_EVENT_DEFER",
+    "label": "Direct3D queries without a flush",
+    "help": "Ends a Direct3D event query without sending the frame's work to the GPU early; the next present or flush finishes it. On by default (Mali 7.11.47.2804); keeps a frame in one GPU pass. Turn it off for a program that stutters or waits longer with it.",
+    "type": "bool",
+    "default": "1",
+    "drivers": [
+      "d3d"
+    ],
+    "risk": "safe",
+    "needs": "Mali 7.11.47.2804 or later"
+  },
+  {
+    "name": "D3D10UMD_DISCARD",
+    "label": "Direct3D discards",
+    "help": "Honours a program's request to discard a buffer's contents, so the GPU does not read back a picture that is about to be overwritten. On by default (Mali 7.11.47.2804). Turn it off for a program that shows old or black areas.",
+    "type": "bool",
+    "default": "1",
+    "drivers": [
+      "d3d"
+    ],
+    "risk": "safe",
+    "needs": "Mali 7.11.47.2804 or later"
+  },
+  {
+    "name": "MALIKM_AFBC",
+    "label": "Compressed window buffers",
+    "help": "Lets a program's own window buffers (not ones shared with Windows) use the GPU's frame buffer compression, which cuts memory traffic for Direct3D and OpenGL games. Off by default (Mali 7.11.47.2804), untested. Turn it off if a game shows garbled blocks or wrong colours.",
+    "type": "bool",
+    "default": "0",
+    "drivers": [
+      "d3d",
+      "opengl"
+    ],
+    "risk": "experimental",
+    "needs": "Mali 7.11.47.2804 or later"
+  },
+  {
+    "name": "D3D10UMD_FL11",
+    "label": "Direct3D 11 for video players",
+    "help": "Reports Direct3D feature level 11.0 to this program and lets it use the hardware video decoder. For video players and streaming apps that ask for 11.0 and otherwise decode on the CPU. Default: on for VLC, Moonlight and browsers, off for everything else. Not for games: the GPU driver has no compute or tessellation shaders, so a game that uses them crashes or draws wrongly. Needs Mali 7.11.47.2815.",
+    "type": "choice",
+    "default": "",
+    "choices": [
+      {
+        "value": "",
+        "label": "Default"
+      },
+      {
+        "value": "1",
+        "label": "On"
+      },
+      {
+        "value": "0",
+        "label": "Off"
+      }
+    ],
+    "drivers": [
+      "d3d"
+    ],
+    "risk": "safe",
+    "needs": "Mali 7.11.47.2815 or later"
+  }
+]

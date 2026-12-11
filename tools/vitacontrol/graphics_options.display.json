@@ -1,0 +1,168 @@
+[
+  {
+    "name": "VsyncTimer",
+    "label": "Vsync at the screen's own rate",
+    "help": "The display driver's vsync, which paces games and the desktop, ticks at the screen's own refresh rate (60 Hz on the Vita) on a precise timer. On is right. Off goes back to the plain 16 ms timer of drivers before November 28, 2026: only to compare, if a game's frame pacing got worse. For every program; applies after a restart.",
+    "type": "bool",
+    "default": "1",
+    "drivers": [
+      "display"
+    ],
+    "risk": "safe",
+    "needs": "Mali display driver (maliwddm) 7.11.47 or later"
+  },
+  {
+    "name": "HdmiScrambling",
+    "label": "HDMI 2.0 modes (4K at 60 Hz)",
+    "help": "Only matters with a TV or monitor on HDMI. On: modes above 340 MHz, such as 3840x2160 at 60 Hz, with HDMI 2.0 scrambling, on a screen that says it takes them. Turn it off if the TV stays black, flickers or drops the picture in such a mode: it then gets 340 MHz modes at most, such as 4K at 30 Hz. Applies after a restart.",
+    "type": "bool",
+    "default": "1",
+    "drivers": [
+      "display"
+    ],
+    "risk": "safe",
+    "needs": "Mali display driver (maliwddm) 7.11.47 or later"
+  },
+  {
+    "name": "HdmiMaxPixels",
+    "label": "Largest HDMI mode",
+    "help": "Only matters with a TV or monitor on HDMI. The driver sets memory aside at start for the largest HDMI picture, and offers no larger mode: 3840x2160 takes 33 MB, 2560x1600 16 MB, 1920x1080 8 MB. Choose a smaller size to free that memory if your screen is never bigger. When 33 MB cannot be had at start, it uses 2560x1600 by itself. Applies after a restart.",
+    "type": "choice",
+    "default": "8294400",
+    "choices": [
+      {
+        "value": "8294400",
+        "label": "3840x2160"
+      },
+      {
+        "value": "4096000",
+        "label": "2560x1600"
+      },
+      {
+        "value": "2073600",
+        "label": "1920x1080"
+      }
+    ],
+    "drivers": [
+      "display"
+    ],
+    "risk": "safe",
+    "needs": "Mali display driver (maliwddm) 7.11.47 or later"
+  },
+  {
+    "name": "DpAudio",
+    "label": "DisplayPort sound",
+    "help": "Only matters with a screen on USB-C DisplayPort. Sound goes to the screen as a second output, \"Digital Output\", that you pick in Windows' sound settings. Normal: only to a screen that says it has speakers. Always: also to a screen that does not say so, if a monitor with speakers or a headphone jack stays silent. Never: no sound on DisplayPort. Applies after a restart.",
+    "type": "choice",
+    "default": "1",
+    "choices": [
+      {
+        "value": "1",
+        "label": "Normal"
+      },
+      {
+        "value": "2",
+        "label": "Always"
+      },
+      {
+        "value": "0",
+        "label": "Never"
+      }
+    ],
+    "drivers": [
+      "display"
+    ],
+    "risk": "safe",
+    "needs": "Firmware 046bc8cf and Mali display driver (maliwddm) 7.11.47.2762 or later"
+  },
+  {
+    "name": "TripleDisplay",
+    "label": "Three screens (panel + HDMI + DisplayPort)",
+    "help": "Off: with a TV on HDMI and a screen on USB-C DisplayPort both connected, the built-in screen stays dark. On: all three show a picture, when the Vita starts with both plugged in. DisplayPort then offers 1920x1080 at most. New and not yet run on a Vita: if a screen stays black or flickers, turn it off again. Applies after a restart.",
+    "type": "bool",
+    "default": "0",
+    "drivers": [
+      "display"
+    ],
+    "risk": "safe",
+    "needs": "Mali display driver (maliwddm) 7.11.47.2763 or later"
+  },
+  {
+    "name": "UsbcDpHdmi",
+    "label": "TV plugged in after start",
+    "help": "Only matters with a TV on HDMI or a screen on USB-C DisplayPort plugged in after start. It comes on next to the built-in screen (the first time, choose Extend with Win+P). HDMI and DisplayPort take turns: First plugged keeps it; HDMI first or DisplayPort first lets that one take over. Off: a TV is only seen if plugged in at start. Applies after a restart.",
+    "type": "choice",
+    "default": "1",
+    "choices": [
+      {
+        "value": "1",
+        "label": "First plugged"
+      },
+      {
+        "value": "2",
+        "label": "HDMI first"
+      },
+      {
+        "value": "3",
+        "label": "DisplayPort first"
+      },
+      {
+        "value": "0",
+        "label": "Off"
+      }
+    ],
+    "drivers": [
+      "display"
+    ],
+    "risk": "safe",
+    "needs": "Mali display driver (maliwddm) 7.11.47.2799 or later"
+  },
+  {
+    "name": "HdmiYuv420",
+    "label": "4K at 60 Hz on HDMI 2.0 TVs (YCbCr 4:2:0)",
+    "help": "Only matters with a TV that takes 4K at 60 Hz only as YCbCr 4:2:0 (many do in standard HDMI mode). Offered: listed for you to pick, never chosen by itself. Default: also chosen by itself. Off: not offered. Not yet run on a Vita: if the TV goes black or wrong colours, wait 15 s for Windows to switch back, then turn this off. Applies after a restart.",
+    "type": "choice",
+    "default": "1",
+    "choices": [
+      {
+        "value": "1",
+        "label": "Offered"
+      },
+      {
+        "value": "2",
+        "label": "Default"
+      },
+      {
+        "value": "0",
+        "label": "Off"
+      }
+    ],
+    "drivers": [
+      "display"
+    ],
+    "risk": "safe",
+    "needs": "Mali display driver (maliwddm) 7.11.47.2799 or later"
+  },
+  {
+    "name": "DpMaxPixels",
+    "label": "Largest DisplayPort mode",
+    "help": "Only matters with a screen on USB-C DisplayPort. The driver sets memory aside at start for the largest DisplayPort picture, and offers no larger mode. 3840x2160 (at 30 Hz) takes 33 MB, 2560x1600 16 MB. Applies after a restart.",
+    "type": "choice",
+    "default": "4096000",
+    "choices": [
+      {
+        "value": "4096000",
+        "label": "2560x1600"
+      },
+      {
+        "value": "8294400",
+        "label": "3840x2160 (30 Hz)"
+      }
+    ],
+    "drivers": [
+      "display"
+    ],
+    "risk": "safe",
+    "needs": "Mali display driver (maliwddm) 7.11.47.2799 or later"
+  }
+]

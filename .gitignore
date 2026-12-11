@@ -29,3 +29,6 @@ Build/
 # the output rule above would otherwise silently swallow it.
 !drivers/lib/arm_smc_lib/arm64/
 !drivers/lib/arm_smc_lib/arm64/*.asm
+
+# VitaControl icon, drawn by tools/vitacontrol/make_icon.py at build time
+tools/vitacontrol/vitacontrol.ico
