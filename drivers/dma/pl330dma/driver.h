@@ -75,6 +75,10 @@ typedef struct _PL330DMA_THREAD_CALLBACK {
 
 typedef struct _PL330DMA_THREAD {
     UINT8 Id;
+    /* The peripheral request line this channel serves: its own number,
+     * unless GetHandle was asked for a request at or above the channel
+     * count (RK3576 spdif_tx3 is request 29 on an 8-channel DMAC). */
+    UINT8 Peripheral;
     int ev;
     /* If the channel isn't in use yet */
     BOOLEAN Free;

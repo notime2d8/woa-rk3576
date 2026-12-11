@@ -33,6 +33,7 @@ static NTSTATUS AllocThreads(PPL330DMA_CONTEXT pDevice) {
 	for (UINT8 i = 0; i < chans; i++) {
 		PPL330DMA_THREAD Thread = &pDevice->Channels[i];
 		Thread->Id = i;
+		Thread->Peripheral = i;
 		Thread->Device = pDevice;
 		Thread->ev = i;
 		ResetThread(Thread);
@@ -90,11 +91,15 @@ void FreeResources(PPL330DMA_CONTEXT pDevice) {
 
 		//Free Channel Memory
 		ExFreePoolWithTag(pDevice->Channels, PL330DMA_POOL_TAG);
+		// A second release must not free either block again.
+		pDevice->Channels = NULL;
 	}
 
 	//Free MCode
-	if (pDevice->MCodeCPU)
+	if (pDevice->MCodeCPU) {
 		MmFreeContiguousMemory(pDevice->MCodeCPU);
+		pDevice->MCodeCPU = NULL;
+	}
 }
 
 PPL330DMA_THREAD GetHandle(PPL330DMA_CONTEXT pDevice, int Idx) {
@@ -107,6 +112,26 @@ PPL330DMA_THREAD GetHandle(PPL330DMA_CONTEXT pDevice, int Idx) {
 		if (i == (UINT32)Idx || Idx == -1) {
 			Pl330DmaPrint(DEBUG_LEVEL_ERROR, DBG_IOCTL, "Setting Channel 0x%llx to be used\n", &pDevice->Channels[i]);
 			pDevice->Channels[i].Free = FALSE;
+			pDevice->Channels[i].Peripheral = (UINT8)i;
+			return &pDevice->Channels[i];
+		}
+	}
+
+	//
+	// A peripheral request with no channel of its own number (the DMAC has
+	// fewer channels than request lines; RK3576 spdif_tx3 is request 29 of
+	// DMAC2, which has 8 channels): any free channel can serve it. Taken
+	// from the top, away from the low channels the requests below the
+	// channel count are tied to.
+	//
+	if (Idx >= (int)pDevice->Config.NumChan && Idx < 32 &&
+		(pDevice->Config.NumPeripherals == 0 || Idx < (int)pDevice->Config.NumPeripherals)) {
+		for (UINT32 i = pDevice->Config.NumChan; i-- > 0;) {
+			if (!pDevice->Channels[i].Free) {
+				continue;
+			}
+			pDevice->Channels[i].Free = FALSE;
+			pDevice->Channels[i].Peripheral = (UINT8)Idx;
 			return &pDevice->Channels[i];
 		}
 	}
