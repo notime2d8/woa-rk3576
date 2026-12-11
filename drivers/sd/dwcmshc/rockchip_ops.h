@@ -33,3 +33,15 @@ VOID
 MshcRockchipCleanup(
     _In_ PMSHC_EXTENSION MshcExtension
     );
+
+//
+// Diagnostic only: read the card clock's CRU mux/divider register back and
+// work out the rate that reaches the controller.  One register read, no
+// write.  FALSE if the register is not mapped.
+//
+BOOLEAN
+MshcRockchipReadCardClock(
+    _In_ PMSHC_EXTENSION MshcExtension,
+    _Out_ PULONG CruClkSel,
+    _Out_ PULONG SourceHz
+    );

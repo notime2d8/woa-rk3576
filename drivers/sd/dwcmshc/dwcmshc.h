@@ -483,6 +483,31 @@ typedef struct _MSHC_PLATFORM_CAPABILITIES {
     ULONG BrokenCd;
     ULONG NonRemovable;
     ULONG CapSdioIrq;
+
+    //
+    // RK3576 boards whose vqmmc is an RK806 PLDO this driver sets itself
+    // (RG Vita Pro: PLDO5 on I2C1 at 0x23). The firmware publishes these
+    // only when its "SD card UHS-I" setup option is on; 0 = not published.
+    //
+    ULONG VqmmcRk806Pldo;
+    ULONG VqmmcRk806I2cBase;
+    ULONG VqmmcRk806I2cAddr;
+
+    //
+    // Or a vqmmc that a GPIO switches between 3.3 V and 1.8 V (RG Vita Pro
+    // TF2: vcc_sdio, GPIO0_B4, high = 3.3 V): the physical address of the
+    // Rockchip GPIO SWPORT_DR_L/H register holding the pin, its bit (0-15),
+    // and the level that selects 3.3 V. 0 = not published.
+    //
+    ULONG VqmmcGpioReg;
+    ULONG VqmmcGpioBit;
+    ULONG VqmmcGpio3v3Level;
+
+    //
+    // "no-sdio": an SD card slot on the controller other RK3576 boards use
+    // for SDIO Wi-Fi (RG Vita Pro TF2). The SDIO-only paths stay off for it.
+    //
+    ULONG NoSdio;
 } MSHC_PLATFORM_CAPABILITIES, *PMSHC_PLATFORM_CAPABILITIES;
 
 typedef enum _MSHC_PLATFORM_TYPE {
@@ -585,6 +610,24 @@ struct _MSHC_EXTENSION {
     ULONG RkCardClockHz;
 
     //
+    // RK3576 UHS-I with vqmmc on an RK806 PLDO (VqmmcRk806Pldo != 0).
+    // RkVqmmcI2c maps the PMIC's I2C controller on first use (never in
+    // crashdump mode). RkVqmmcSelector is the PLDO selector last read or
+    // written (0 = not read yet). RkCardAt18 is TRUE once the card is in
+    // 1.8 V signalling: only a power cycle undoes that, and these boards
+    // can't power-cycle the card (its supply also feeds the second slot), so
+    // vqmmc then stays at 1.8 V until the firmware resets it at boot.
+    //
+    volatile UCHAR *RkVqmmcI2c;
+    volatile ULONG *RkVqmmcGpio;
+    UCHAR RkVqmmcSelector;
+    BOOLEAN RkCardAt18;
+    volatile LONG RkVqmmcWrites;
+    volatile LONG RkVqmmcErrors;
+    ULONG RkVqmmcLastError;
+    ULONG RkVqmmcStartSelector;
+
+    //
     // TRUE on the SDIO controller (RK3576 sdio: mmc@2a320000, RK3566
     // sdmmc1), which carries SDIO card interrupts. Everything SDIO-specific
     // in this driver is gated on it, so the SD slot behaves exactly as
@@ -635,6 +678,62 @@ struct _MSHC_EXTENSION {
     } Diag;
 
     //
+    // Live bus state (9.99.0.4), written by its own work item to
+    // HKLM\SYSTEM\CurrentControlSet\Services\dwcmshc\BusState\<base> after
+    // every bus operation, whether or not RegistryDiag is set.  Diagnostic
+    // only: nothing in the driver reads these fields back to make a
+    // decision.  MshcBusStateRecord (dwcmshc.cpp) fills them at the end of
+    // MshcSlotIssueBusOperation; the Rockchip clock and tuning code adds
+    // what it programmed.
+    //
+    struct {
+        PIO_WORKITEM WorkItem;              // NULL = record off
+        volatile LONG WritePending;
+        volatile LONG WorkersActive;
+        volatile LONG Writes;               // registry updates so far
+
+        volatile LONG Changes;              // clock, width, speed, signalling, tuning: succeeded
+        volatile LONG Failures;             // any bus operation that failed
+        volatile LONG ClockSets;
+        volatile LONG WidthSets;
+        volatile LONG SpeedSets;
+        volatile LONG VoltageSwitches;
+        volatile LONG TuningRuns;
+        volatile LONG TuningFailures;
+        ULONG LastOpType;                   // SDPORT_BUS_OPERATION_TYPE
+        ULONG LastOpStatus;
+        ULONG LastFailedOpType;
+        ULONG LastFailedOpStatus;
+
+        ULONG RequestedClockKhz;            // as sdport asked, before the MaxFrequency cap
+        ULONG RequestedSpeed;               // SDPORT_BUS_SPEED sdport last asked for
+        ULONG RequestedVoltage;             // SDPORT_SIGNALING_VOLTAGE sdport last asked for
+
+        //
+        // Read back from the hardware after the operation.
+        //
+        ULONG Clkdiv;
+        ULONG Clkena;
+        ULONG Ctype;
+        ULONG UhsReg;
+        ULONG CruClkSel;                    // RK3576 CLKSEL_CON104/105, 0 = not mapped
+        ULONG CruValid;
+        ULONG SourceHz;                     // clock into the controller, 0 = unknown
+        ULONG CardClockHz;                  // SourceHz through CLKDIV, 0 = clock off
+
+        //
+        // What the Rockchip code last programmed.
+        //
+        ULONG SamplePhase;                  // degrees
+        ULONG DrivePhase;
+        ULONG TuningResult;                 // MSHC_TUNING_RESULT_*
+        ULONG TuningStatus;                 // NTSTATUS of the last run
+        ULONG TuningPhase;                  // sample phase chosen, degrees
+        ULONG TuningWindow;                 // longest good range, in phase steps of 1 degree
+        ULONG TuningRanges;                 // good ranges found
+    } Bus;
+
+    //
     // Data transfer counters, kept on both controllers and written with the
     // breadcrumbs (SdDiag for the SD slot, SdioDiag for the SDIO controller):
     // which transfer method sdport picked, how big its requests are, and how
@@ -676,6 +775,88 @@ struct _MSHC_EXTENSION {
         volatile LONG GapBuckets[5];        // < 1 ms, < 10 ms, < 50 ms, < 200 ms, longer
         volatile LONG CommandsInGaps;       // non-data commands issued between DMA requests
     } Xfer;
+
+    //
+    // Request watchdog (9.99.0.7).  An sdport request that is never
+    // completed (a data timeout whose DTO never follows, an interrupt that
+    // never comes) froze the whole card with nothing in any log: sdport does
+    // not time it out and nothing else does (Linux ends such a request after
+    // about 120 ms).  Parameters\RequestWatchdog: 0 off, 1 record what was
+    // stuck in the BusState record, 2 (default) record and fail the request
+    // with STATUS_IO_TIMEOUT after stopping the DMA, so sdport resets the
+    // host and retries.  RequestWatchdogMs is how long a request may stay
+    // open (default 2000, at least 500).
+    //
+    struct {
+        ULONG Mode;
+        ULONG LimitMs;
+        BOOLEAN TimerSet;
+        KTIMER Timer;
+        KDPC Dpc;
+        PSDPORT_REQUEST volatile Request;   // the sdport request last issued
+        volatile LONG64 IssueTime;          // KeQueryInterruptTime at its issue
+        volatile LONG Seq;                  // issues so far
+        LONG ReportedSeq;                   // Seq of the request last reported
+        volatile LONG Fires;                // requests found stuck
+        volatile LONG Recoveries;           // ... and failed back to sdport
+        volatile LONG DtoRescues;           // ... of them completed as a success: only the DTO was missing
+        volatile LONG LateDtos;             // DTOs that came in while a PIO read was still reading the FIFO
+        ULONG LastCmd;
+        ULONG LastArg;
+        ULONG LastBlocks;
+        ULONG LastType;                     // SDPORT_REQUEST_TYPE
+        ULONG LastMs;                       // how long it had been open
+        ULONG LastEvents;                   // CurrentEvents / CurrentErrors then
+        ULONG LastErrors;
+        ULONG LastRequired;                 // its RequiredEvents
+        ULONG LastRintsts;
+        ULONG LastStatus;
+        ULONG LastIdsts;
+        ULONG LastCtrl;
+        ULONG LastTcbcnt;
+        ULONG LastTbbcnt;
+        ULONG LastRecovered;                // 1 = failed back to sdport
+        LONG64 LastTime;                    // KeQuerySystemTime
+    } Watchdog;
+
+    //
+    // Error log (9.99.0.9).  Every sdport request that fails, every host
+    // reset and every card reset (CMD0) goes into a ring of 16, written to
+    // BusState\<base> as ErrorRing (REG_BINARY, MSHC_ERRLOG_ENTRY each); the
+    // ring left by the previous boot is kept as PrevErrorRing.  Totals never
+    // reset, unlike the counters cleared at each tuning.
+    //
+    struct {
+        volatile LONG Next;                 // entries written so far
+        volatile LONG RequestErrors;
+        volatile LONG HostResets;
+        volatile LONG CardResets;
+        BOOLEAN Carried;                    // PrevErrorRing written this boot
+        volatile LONG CdIrqs;               // controller card-detect interrupts (9.99.0.10)
+        volatile LONG CdGlitches;           // ... with the card still present as before: not reported
+        volatile LONG CdQueries;            // GetCardDetectState calls
+        volatile LONG CdAbsent;             // ... that answered "no card"
+        BOOLEAN CdKnown;
+        BOOLEAN CdLastPresent;
+        struct {
+            ULONG UptimeMs;
+            ULONG Kind;                     // 1 request error, 2 host reset, 3 card reset (CMD0),
+                                            // 4 card-detect interrupt (Cmd = present, Arg = reported),
+                                            // 5 GetCardDetectState said no card
+            ULONG Cmd;
+            ULONG Arg;
+            ULONG Status;                   // NTSTATUS, or the reset type
+            ULONG Errors;                   // CurrentErrors (SDPORT_ERROR_*)
+            ULONG Rintsts;
+            ULONG ClockKhz;
+        } Ring[16];
+    } ErrLog;
+
+    //
+    // Card clock cap (9.99.0.9): Parameters\MaxClockKhz<base>, for example
+    // MaxClockKhz2A320000 = 100000.  0 or missing = no cap.
+    //
+    ULONG MaxClockKhz;
 
     //
     // Current request state
@@ -963,6 +1144,43 @@ MshcSdioDiagKick(
 _IRQL_requires_max_(PASSIVE_LEVEL)
 VOID
 MshcSdioDiagCleanup(
+    _In_ PMSHC_EXTENSION MshcExtension
+    );
+
+//
+// Live bus state record (sdiodiag.cpp), always on unless
+// Parameters\BusStateDiag is 0.
+//
+
+#define MSHC_TUNING_RESULT_NONE         0   // tuning has not run
+#define MSHC_TUNING_RESULT_WINDOW       1   // middle of the longest good range
+#define MSHC_TUNING_RESULT_ALL_GOOD     2   // every phase passed, default phase kept
+#define MSHC_TUNING_RESULT_ALL_BAD      3   // no phase passed
+#define MSHC_TUNING_RESULT_FAILED       4   // failed for another reason
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+ULONG
+MshcReadParameter(
+    _In_ PCWSTR Name,
+    _In_ ULONG Default
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+VOID
+MshcBusStateInit(
+    _In_ PMSHC_EXTENSION MshcExtension,
+    _In_ PDEVICE_OBJECT MiniportFdo
+    );
+
+_IRQL_requires_max_(DISPATCH_LEVEL)
+VOID
+MshcBusStateKick(
+    _In_ PMSHC_EXTENSION MshcExtension
+    );
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+VOID
+MshcBusStateCleanup(
     _In_ PMSHC_EXTENSION MshcExtension
     );
 
