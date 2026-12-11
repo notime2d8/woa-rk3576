@@ -175,6 +175,11 @@ GetRKTplg(
 			else if (CHECK_STR(dsdParameterName, "rockchip,mclk-fs")) {
 				copyDSDParamNum(dsdParameterData, &rkTplg->mclk_fs);
 			}
+			// The device is a Rockchip SPDIF transmitter, not an I2S/TDM or SAI
+			// block (RK3576 spdif_tx3, the DisplayPort controller's audio input).
+			else if (CHECK_STR(dsdParameterName, "rockchip,spdif")) {
+				copyDSDParamNum(dsdParameterData, &rkTplg->spdif);
+			}
 		}
 	}
 

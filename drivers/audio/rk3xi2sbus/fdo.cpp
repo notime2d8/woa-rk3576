@@ -283,11 +283,19 @@ Fdo_EvtDeviceReleaseHardware(
     RKI2SBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
         "%s\n", __func__);
 
-    if (fdoCtx->rkTplg)
+    // Clear both after releasing them: a later start that fails early must
+    // not free or unmap them a second time.
+    if (fdoCtx->rkTplg) {
         ExFreePoolWithTag(fdoCtx->rkTplg, RKI2SBUS_POOL_TAG);
+        fdoCtx->rkTplg = NULL;
+        fdoCtx->rkTplgSz = 0;
+    }
 
-    if (fdoCtx->m_MMIO.Base.Base)
+    if (fdoCtx->m_MMIO.Base.Base) {
         MmUnmapIoSpace(fdoCtx->m_MMIO.Base.Base, fdoCtx->m_MMIO.Len);
+        fdoCtx->m_MMIO.Base.Base = NULL;
+        fdoCtx->m_MMIO.Len = 0;
+    }
 
     return STATUS_SUCCESS;
 }
