@@ -1,0 +1,51 @@
+; SPDX-License-Identifier: BSD-2-Clause-Patent
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Battery
+ClassGuid   = {72631e54-78a4-11d0-bcf7-00aa00b7b32a}
+Provider    = %ProviderName%
+DriverVer   = 11/27/2026,0.1.0.0
+CatalogFile = vitabatt.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DeviceDescription%,,,
+
+[SourceDisksFiles]
+vitabatt.sys = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTARM64.10.0...22621
+
+[Standard.NTARM64.10.0...22621]
+%DeviceDescription% = BatteryInstall,ACPI\RKCP0A19
+
+[BatteryInstall.NT]
+CopyFiles = BatteryFiles
+
+[BatteryFiles]
+vitabatt.sys
+
+[BatteryInstall.NT.Services]
+AddService = vitabatt,0x00000002,BatteryService
+
+[BatteryService]
+DisplayName   = %DeviceDescription%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\vitabatt.sys
+
+[BatteryInstall.NT.Wdf]
+KmdfService = vitabatt, BatteryWdf
+
+[BatteryWdf]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+ProviderName      = "edk2-rk3576"
+DeviceDescription = "RG Vita Pro Battery"
