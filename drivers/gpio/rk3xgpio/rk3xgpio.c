@@ -910,7 +910,11 @@ Return Value:
     // software-debouncing should be used instead, set the EmulateDebouncing
     // flag.
     //
-    // ControllerInformation->Flags.EmulateDebouncing = TRUE;
+    // The controller's own debounce is not used: GpioClx emulates the
+    // DebounceTimeout an ACPI GpioInt asks for (RG Vita Pro: the TF2 card
+    // detect, 200 ms; every other GpioInt asks for none).
+    //
+    ControllerInformation->Flags.EmulateDebouncing = TRUE;
     //
 
     //
