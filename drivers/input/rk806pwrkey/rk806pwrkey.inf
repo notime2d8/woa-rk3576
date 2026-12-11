@@ -5,8 +5,22 @@
 ; edk2-rk3576 publishes only with the setup option "Power button (RK806)" on
 ; (PwrKey.asl). The driver reads and clears the PMIC's interrupt status over
 ; I2C (rk3xi2c) on each interrupt (GPIO0_A6 through rk3xgpio) and reports a
-; press as HID System Control "System Power Down"; vhf.sys, the in-box
-; Virtual HID Framework, is its lower filter.
+; short press as HID System Control "System Power Down" (the power button);
+; vhf.sys, the in-box Virtual HID Framework, is its lower filter.
+;
+; 1.0.0.14: a hold of LongPressMs (default 2 s) shuts Windows down through
+; the VitaPowerKeyHold service (vitapwrhold.exe), installed and started here.
+; The driver completes the service's pending request on a hold it has
+; confirmed with the PMIC; the service calls InitiateShutdownW. Windows
+; ignores the sleep button while it has no sleep state, which is why the
+; 1.0.0.12 route (System Sleep with SBUTTONACTION 3) did nothing. With the
+; service stopped a hold is still sent as System Sleep. A tap is unchanged.
+; 1.0.0.15: the key's level (SYS_STS) decides, not the PMIC's release edge
+; alone: a release edge with the key reading down is ignored, and the level is
+; read every 30 ms while a press is young; only the key's two interrupt bits
+; are acknowledged; the last 32 PMIC events are kept in Device Parameters
+; (EventLog, EventCount; Dump-PowerKeyLog.ps1 decodes them).
+; Remove: sc delete VitaPowerKeyHold, then pnputil /delete-driver.
 ;
 ; A firmware without \_SB.I2C1.PWRK publishes nothing for this INF to bind,
 ; so installing it there changes nothing.
@@ -20,7 +34,7 @@ Signature   = "$WINDOWS NT$"
 Class       = HIDClass
 ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
 Provider    = %ProviderName%
-DriverVer   = ; set by stampinf during build
+DriverVer = 12/02/2026,1.0.0.15
 CatalogFile = rk806pwrkey.cat
 PnpLockdown = 1
 
@@ -32,6 +46,7 @@ DefaultDestDir = 13
 
 [SourceDisksFiles]
 rk806pwrkey.sys = 1
+vitapwrhold.exe = 1
 
 [Manufacturer]
 %ProviderName% = Standard,NTARM64.10.0...16299
@@ -44,6 +59,7 @@ CopyFiles = PWRK_CopyFiles
 
 [PWRK_CopyFiles]
 rk806pwrkey.sys
+vitapwrhold.exe
 
 [PWRK_Inst.NT.HW]
 AddReg = PWRK_Inst.NT.HW.AddReg
@@ -51,9 +67,24 @@ AddReg = PWRK_Inst.NT.HW.AddReg
 [PWRK_Inst.NT.HW.AddReg]
 ; vhf.sys under this driver, as the VHF documentation requires.
 HKR,,"LowerFilters",0x00010000,"vhf"
+; 1.0.0.14: the hold interface is for SYSTEM and Administrators only
+; (FILE_DEVICE_SECURE_OPEN, 0x100).
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)"
+HKR,,DeviceCharacteristics,0x10001,0x100
+; Long press, 1.0.0.12 (0x00010003: a DWORD, and a value already there is kept).
+; LongPressMs: a key held this long is a hold: Windows shuts down (1.0.0.14,
+; through VitaPowerKeyHold; System Sleep if the service is not running).
+; 0 = off, a press is System Power Down when the key goes down, as in
+; 1.0.0.11, and nothing is a hold.
+; DisplayOffTap: a short press with the display off is 0 System Power Down,
+; 1 System Wake Up, 2 no report but PoSetSystemState (user present).
+HKR,,"LongPressMs",0x00010003,2000
+HKR,,"DisplayOffTap",0x00010003,0
 
 [PWRK_Inst.NT.Services]
 AddService = rk806pwrkey,0x00000002,PWRK_Service
+; 0x800 SPSVCINST_STARTSERVICE: start it now, not only at the next boot.
+AddService = VitaPowerKeyHold,0x00000800,PWRK_HoldService
 
 [PWRK_Service]
 DisplayName   = %PWRK.SvcDesc%
@@ -62,14 +93,29 @@ StartType     = 3 ; SERVICE_DEMAND_START
 ErrorControl  = 1 ; SERVICE_ERROR_NORMAL
 ServiceBinary = %13%\rk806pwrkey.sys
 
+[PWRK_HoldService]
+DisplayName   = %PWRK.HoldName%
+Description   = %PWRK.HoldDesc%
+ServiceType   = 0x10 ; SERVICE_WIN32_OWN_PROCESS, LocalSystem
+StartType     = 2    ; SERVICE_AUTO_START
+ErrorControl  = 1    ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\vitapwrhold.exe
+AddReg        = PWRK_HoldService.AddReg
+
+[PWRK_HoldService.AddReg]
+; Restart it 5 s after a crash, three times; the count resets after a day.
+HKR,,"FailureActions",0x00000001,80,51,01,00,00,00,00,00,00,00,00,00,03,00,00,00,14,00,00,00,01,00,00,00,88,13,00,00,01,00,00,00,88,13,00,00,01,00,00,00,88,13,00,00
+
 [PWRK_Inst.NT.Wdf]
 KmdfService = rk806pwrkey, PWRK_wdfsect
 
 [PWRK_wdfsect]
-KmdfLibraryVersion = 1.31
+KmdfLibraryVersion = 1.33
 
 [Strings]
 ProviderName       = "woa-rk3576"
 DiskName           = "RK806 Power Key Installation Disk"
 PWRK.DeviceDesc    = "Rockchip RK806 power key"
 PWRK.SvcDesc       = "Rockchip RK806 Power Key Driver"
+PWRK.HoldName      = "Vita power key hold"
+PWRK.HoldDesc      = "Shuts Windows down when the power key is held for 2 seconds (rk806pwrkey)."
